@@ -58,10 +58,19 @@ public final class LocalSendService extends Service {
             if (Build.VERSION.SDK_INT >= 26) {
                 b.setChannelId(CHANNEL_ID);
             }
-            startForeground(NOTIF_ID, b.build());
+            startForeground(NOTIF_ID, buildCompat(b));
         } catch (Exception e) {
             Log.w("LocalSendService", "notification error", e);
         }
+    }
+
+    /** Notification.Builder#build() is API 16+; getNotification() works on API 11-15. */
+    @SuppressWarnings("deprecation")
+    private static Notification buildCompat(Notification.Builder b) {
+        if (Build.VERSION.SDK_INT >= 16) {
+            return b.build();
+        }
+        return b.getNotification();
     }
 
     @Override
