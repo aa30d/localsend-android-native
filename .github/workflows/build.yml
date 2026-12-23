@@ -1,0 +1,132 @@
+name: Build APK
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages (preinstalled SDK on runner)
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME" || true
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME" -type f -name sdkmanager | head -1)
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-33" "build-tools;33.0.2"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "7.6.4"
+
+      - name: Validate PNG resources
+        run: |
+          python3 - <<'PY'
+          import glob, struct, sys, zlib
+          bad = 0
+          for f in sorted(glob.glob("app/src/main/res/**/*.png", recursive=True)):
+              d = open(f, "rb").read()
+              try:
+                  assert d[:8] == b"\x89PNG\r\n\x1a\n", "bad signature"
+                  i, idat, ihdr = 8, b"", None
+                  while i < len(d):
+                      n, = struct.unpack(">I", d[i:i+4]); t = d[i+4:i+8]; body = d[i+8:i+8+n]
+                      assert zlib.crc32(t + body) & 0xffffffff == struct.unpack(">I", d[i+8+n:i+12+n])[0], "CRC mismatch"
+                      if t == b"IHDR": ihdr = struct.unpack(">IIBB", body[:10])
+                      if t == b"IDAT": idat += body
+                      i += 12 + n
+                  w, h, depth, ctype = ihdr
+                  ch = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[ctype]
+                  expect = h * (1 + (w * ch * depth + 7) // 8)
+                  got = len(zlib.decompress(idat))
+                  assert got == expect, f"truncated pixel data ({got} != {expect})"
+                  if "/drawable/" in f or "/mipmap/" in f:
+                      raise AssertionError("bitmap in density-less folder (will be upscaled)")
+                  print("ok", f, w, "x", h)
+              except Exception as e:
+                  bad += 1
+                  print(f"::error file={f}::{e}")
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Build debug APK
+        run: |
+          set -o pipefail
+          if ! gradle :app:assembleDebug --no-daemon --console=plain 2>&1 | tee build.log; then
+            # Surface the important lines as annotations (readable via the API).
+            grep -nE "error:|warning: \[|What went wrong|ERROR|Exception|FAILURE|> " build.log \
+              | grep -v "^\s*at " | head -80 > errs.txt || true
+            [ -s errs.txt ] || tail -80 build.log > errs.txt
+            split -l 15 errs.txt errpart_
+            for p in errpart_*; do
+              msg=$(sed -e 's/%/%25/g' "$p" | awk '{printf "%s%%0A", $0}')
+              echo "::error title=build ${p}::${msg}"
+            done
+            exit 1
+          fi
+
+      - name: Unit tests (JVM)
+        run: |
+          if ! gradle :app:testDebugUnitTest --no-daemon --console=plain > test.log 2>&1; then
+            python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          n = 0
+          for f in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+              for tc in ET.parse(f).getroot().iter("testcase"):
+                  for fail in list(tc.findall("failure")) + list(tc.findall("error")):
+                      n += 1
+                      msg = (fail.get("message") or "") + " | " + (fail.text or "")[:600]
+                      msg = msg.replace("%", "%25").replace("\n", "%0A")
+                      print(f"::error title=test {tc.get('name')}::{msg}")
+          if not n:
+              print("::error title=test::" + open("test.log").read()[-3000:].replace("%", "%25").replace("\n", "%0A"))
+          PY
+            exit 1
+          fi
+          grep -E "tests completed|BUILD" test.log || true
+
+      - name: Lint for API-level compatibility (minSdk 14)
+        run: |
+          gradle :app:lintDebug --no-daemon --console=plain > lint.log 2>&1 || true
+          XML=$(ls app/build/reports/lint-results*.xml 2>/dev/null | head -1)
+          if [ -z "$XML" ]; then echo "::error title=lint::no lint report"; tail -40 lint.log; exit 1; fi
+          python3 - "$XML" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          bad = []
+          for i in ET.parse(sys.argv[1]).getroot().iter("issue"):
+              if i.get("id") in ("NewApi", "InlinedApi", "WrongConstant") and i.get("severity") in ("Error", "Fatal"):
+                  loc = i.find("location")
+                  where = (loc.get("file", "").split("/main/")[-1] + ":" + loc.get("line", "?")) if loc is not None else "?"
+                  bad.append(f"{i.get('id')} {where}: {i.get('message')}")
+          for b in bad[:40]:
+              print(f"::error title=lint::{b}")
+          print(f"{len(bad)} API-compatibility errors")
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: localsend-native-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
