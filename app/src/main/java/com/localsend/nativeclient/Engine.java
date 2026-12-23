@@ -28,7 +28,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import java.nio.charset.Charset;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -74,6 +74,7 @@ public final class Engine {
     }
 
     private static final String TAG = "LocalSendEngine";
+    private static final Charset UTF8 = Charset.forName("UTF-8");
 
     private final Context appContext;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -286,7 +287,7 @@ public final class Engine {
         if (listenPort <= 0) return;
         try {
             JSONObject info = buildDeviceInfo(announce);
-            byte[] data = info.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] data = info.toString().getBytes(UTF8);
             DatagramSocket ds = new DatagramSocket();
             ds.setReuseAddress(true);
             ds.send(new DatagramPacket(data, data.length, InetAddress.getByName(Constants.MULTICAST_ADDR), Constants.PORT));
@@ -341,7 +342,7 @@ public final class Engine {
                 try {
                     DatagramPacket dp = new DatagramPacket(buf, buf.length);
                     mcSocket.receive(dp);
-                    String msg = new String(buf, 0, dp.getLength(), StandardCharsets.UTF_8);
+                    String msg = new String(buf, 0, dp.getLength(), UTF8);
                     try {
                         JSONObject o = new JSONObject(msg);
                         String fp = o.optString("fingerprint", "");
@@ -549,7 +550,7 @@ public final class Engine {
         byte[] body = readBytes(req.in, req.contentLength);
         String ip = socket.getInetAddress().getHostAddress();
         try {
-            JSONObject o = new JSONObject(new String(body, StandardCharsets.UTF_8));
+            JSONObject o = new JSONObject(new String(body, UTF8));
             String fp = o.optString("fingerprint", "");
             if (fp.isEmpty() || fp.equals(fingerprint)) return;
             int port = o.optInt("port", Constants.PORT);
@@ -565,7 +566,7 @@ public final class Engine {
         String senderName = "Unknown";
         JSONObject files = new JSONObject();
         try {
-            JSONObject o = new JSONObject(new String(body, StandardCharsets.UTF_8));
+            JSONObject o = new JSONObject(new String(body, UTF8));
             JSONObject info = o.optJSONObject("info");
             if (info != null) senderName = info.optString("alias", senderName);
             files = o.optJSONObject("files");
@@ -891,7 +892,7 @@ public final class Engine {
             con.setConnectTimeout(Constants.CONNECT_TIMEOUT_MS);
             con.setReadTimeout(Constants.READ_TIMEOUT_MS);
             con.setRequestProperty("Content-Type", "application/json");
-            byte[] data = json.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] data = json.toString().getBytes(UTF8);
             setFixedLength(con, data.length);
             con.setDoOutput(true);
             OutputStream os = con.getOutputStream();
@@ -1029,25 +1030,25 @@ public final class Engine {
     // ------------------------------------------------------------------
 
     private static void sendText(OutputStream out, int code, String text) throws IOException {
-        byte[] b = (text != null ? text : "").getBytes(StandardCharsets.UTF_8);
+        byte[] b = (text != null ? text : "").getBytes(UTF8);
         StringBuilder h = new StringBuilder();
         h.append("HTTP/1.1 ").append(code).append(' ').append(statusText(code)).append("\r\n");
         h.append("Content-Type: text/plain\r\n");
         h.append("Content-Length: ").append(b.length).append("\r\n");
         h.append("Connection: close\r\n\r\n");
-        out.write(h.toString().getBytes(StandardCharsets.UTF_8));
+        out.write(h.toString().getBytes(UTF8));
         out.write(b);
         out.flush();
     }
 
     private static void sendJson(OutputStream out, int code, JSONObject obj) throws IOException {
-        byte[] b = obj.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] b = obj.toString().getBytes(UTF8);
         StringBuilder h = new StringBuilder();
         h.append("HTTP/1.1 ").append(code).append(' ').append(statusText(code)).append("\r\n");
         h.append("Content-Type: application/json\r\n");
         h.append("Content-Length: ").append(b.length).append("\r\n");
         h.append("Connection: close\r\n\r\n");
-        out.write(h.toString().getBytes(StandardCharsets.UTF_8));
+        out.write(h.toString().getBytes(UTF8));
         out.write(b);
         out.flush();
     }

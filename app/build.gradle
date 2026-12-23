@@ -1,12 +1,12 @@
 apply plugin: 'com.android.application'
 
 android {
+    namespace 'com.localsend.nativeclient'
     compileSdkVersion 33
     buildToolsVersion '33.0.2'
 
     defaultConfig {
         applicationId "com.localsend.nativeclient"
-        namespace "com.localsend.nativeclient"
         minSdkVersion 14
         targetSdkVersion 33
         versionCode 1
