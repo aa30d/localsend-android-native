@@ -3,7 +3,7 @@
 A dependency-free **native Android client for the [LocalSend](https://localsend.org) v2 protocol**,
 ported from the [`localsend-cli`](https://github.com/Chordlini/localsend-cli) Python implementation.
 
-* **Runs on very old Android** — `minSdk 14` (Android 4.0), tested target path includes Android 4.3 (API 18) and up.
+* **Runs on very old Android** — `minSdk 14` (Android 4.0), API compatibility enforced in CI via lint.
 * **Zero dependencies** — no AndroidX, no support library, no external HTTP/server libs. Just the framework + a small bundled self-signed TLS keystore.
 * **Send & receive** any files over the local network via UDP multicast discovery + HTTPS.
 * **Share Android apps** — pick any installed app and send its **APK (including split APKs)** to another device.
@@ -21,9 +21,10 @@ Because it is wire-compatible, it can talk to the official LocalSend apps as wel
 
 ## Building
 
-Continuous integration builds a debug APK and uploads it as a GitHub Actions artifact
-(see `.github/workflows/build.yml`). To build locally you need the Android SDK (platform 33,
-build-tools 33.0.2) and Gradle 7.5:
+Continuous integration (`.github/workflows/build.yml`) builds a debug APK, runs Android Lint
+with `NewApi` as a hard error (so no call above API 14 slips in unguarded), and uploads the APK
+as the `localsend-native-apk` artifact. To build locally you need JDK 17, the Android SDK
+(platform 33, build-tools 33.0.2) and Gradle 7.6:
 
 ```bash
 gradle :app:assembleDebug
