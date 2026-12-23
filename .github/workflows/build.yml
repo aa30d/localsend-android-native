@@ -40,7 +40,20 @@ jobs:
           gradle-version: "7.6.4"
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          if ! gradle :app:assembleDebug --no-daemon --console=plain 2>&1 | tee build.log; then
+            # Surface the important lines as annotations (readable via the API).
+            grep -nE "error:|warning: \[|What went wrong|ERROR|Exception|FAILURE|> " build.log \
+              | grep -v "^\s*at " | head -80 > errs.txt || true
+            [ -s errs.txt ] || tail -80 build.log > errs.txt
+            split -l 15 errs.txt errpart_
+            for p in errpart_*; do
+              msg=$(sed -e 's/%/%25/g' "$p" | awk '{printf "%s%%0A", $0}')
+              echo "::error title=build ${p}::${msg}"
+            done
+            exit 1
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
