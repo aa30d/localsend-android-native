@@ -53,7 +53,7 @@ public final class LocalSendService extends Service {
             Notification.Builder b = new Notification.Builder(this)
                     .setContentTitle("LocalSend Native")
                     .setContentText(text)
-                    .setSmallIcon(R.drawable.ic_app)
+                    .setSmallIcon(R.drawable.ic_stat_notify)
                     .setContentIntent(pi);
             if (Build.VERSION.SDK_INT >= 26) {
                 b.setChannelId(CHANNEL_ID);

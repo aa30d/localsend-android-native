@@ -39,6 +39,36 @@ jobs:
         with:
           gradle-version: "7.6.4"
 
+      - name: Validate PNG resources
+        run: |
+          python3 - <<'PY'
+          import glob, struct, sys, zlib
+          bad = 0
+          for f in sorted(glob.glob("app/src/main/res/**/*.png", recursive=True)):
+              d = open(f, "rb").read()
+              try:
+                  assert d[:8] == b"\x89PNG\r\n\x1a\n", "bad signature"
+                  i, idat, ihdr = 8, b"", None
+                  while i < len(d):
+                      n, = struct.unpack(">I", d[i:i+4]); t = d[i+4:i+8]; body = d[i+8:i+8+n]
+                      assert zlib.crc32(t + body) & 0xffffffff == struct.unpack(">I", d[i+8+n:i+12+n])[0], "CRC mismatch"
+                      if t == b"IHDR": ihdr = struct.unpack(">IIBB", body[:10])
+                      if t == b"IDAT": idat += body
+                      i += 12 + n
+                  w, h, depth, ctype = ihdr
+                  ch = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[ctype]
+                  expect = h * (1 + (w * ch * depth + 7) // 8)
+                  got = len(zlib.decompress(idat))
+                  assert got == expect, f"truncated pixel data ({got} != {expect})"
+                  if "/drawable/" in f or "/mipmap/" in f:
+                      raise AssertionError("bitmap in density-less folder (will be upscaled)")
+                  print("ok", f, w, "x", h)
+              except Exception as e:
+                  bad += 1
+                  print(f"::error file={f}::{e}")
+          sys.exit(1 if bad else 0)
+          PY
+
       - name: Build debug APK
         run: |
           set -o pipefail
