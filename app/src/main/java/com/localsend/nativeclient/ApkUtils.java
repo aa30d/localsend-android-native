@@ -2,6 +2,7 @@ package com.localsend.nativeclient;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
@@ -173,6 +174,7 @@ public final class ApkUtils {
                         context.registerReceiver(rcv, new IntentFilter(action));
 
                         Intent intent = new Intent(action);
+                        intent.setPackage(context.getPackageName());
                         int flags = PendingIntentFlag();
                         android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(
                                 context, 0, intent, flags);

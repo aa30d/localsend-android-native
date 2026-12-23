@@ -8,6 +8,7 @@ import android.os.Looper;
 import android.util.Log;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
@@ -560,7 +561,7 @@ public final class Engine {
         }
     }
 
-    private void handlePrepareUpload(SSLSocket socket, Request req, OutputStream out, boolean isV2) throws IOException {
+    private void handlePrepareUpload(SSLSocket socket, Request req, OutputStream out, boolean isV2) throws IOException, JSONException {
         byte[] body = readBytes(req.in, req.contentLength);
         String senderIp = socket.getInetAddress().getHostAddress();
         String senderName = "Unknown";
@@ -931,6 +932,7 @@ public final class Engine {
 
     private JSONObject buildDeviceInfo(boolean announce) {
         JSONObject info = new JSONObject();
+        try {
         info.put("alias", alias);
         info.put("version", Constants.PROTOCOL_VERSION);
         info.put("deviceModel", Build.MANUFACTURER + " " + Build.MODEL);
@@ -940,6 +942,9 @@ public final class Engine {
         info.put("protocol", "https");
         info.put("download", false);
         if (announce) info.put("announce", true);
+        } catch (JSONException e) {
+            Log.w(TAG, "device info", e);
+        }
         return info;
     }
 
