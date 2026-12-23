@@ -55,6 +55,25 @@ jobs:
             exit 1
           fi
 
+      - name: Lint for API-level compatibility (minSdk 14)
+        run: |
+          gradle :app:lintDebug --no-daemon --console=plain > lint.log 2>&1 || true
+          XML=$(ls app/build/reports/lint-results*.xml 2>/dev/null | head -1)
+          if [ -z "$XML" ]; then echo "::error title=lint::no lint report"; tail -40 lint.log; exit 1; fi
+          python3 - "$XML" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          bad = []
+          for i in ET.parse(sys.argv[1]).getroot().iter("issue"):
+              if i.get("id") in ("NewApi", "InlinedApi", "WrongConstant") and i.get("severity") in ("Error", "Fatal"):
+                  loc = i.find("location")
+                  where = (loc.get("file", "").split("/main/")[-1] + ":" + loc.get("line", "?")) if loc is not None else "?"
+                  bad.append(f"{i.get('id')} {where}: {i.get('message')}")
+          for b in bad[:40]:
+              print(f"::error title=lint::{b}")
+          print(f"{len(bad)} API-compatibility errors")
+          sys.exit(1 if bad else 0)
+          PY
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
