@@ -19,6 +19,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -66,8 +67,11 @@ public final class MainActivity extends Activity
     private TransferAdapter transferAdapter;
 
     // apps
-    private ListView appsList;
+    private GridView appsGrid;
     private Button btnAppsSend;
+    private CheckBox showSystemApps;
+    private TextView appsEmpty;
+    private int appsLoadGen; // ignore results of superseded loads
     private final List<Models.AppEntry> apps = new ArrayList<>();
     private final Set<String> selectedPackages = new HashSet<>();
     private AppAdapter appAdapter;
@@ -88,9 +92,6 @@ public final class MainActivity extends Activity
         tabApps.setOnClickListener(v -> showTab(2));
         tabSettings.setOnClickListener(v -> showTab(3));
 
-        // start the foreground service so the engine keeps running
-        startEngineService();
-
         setupSendPage();
         setupReceivePage();
         setupAppsPage();
@@ -110,7 +111,8 @@ public final class MainActivity extends Activity
         transferList.setAdapter(transferAdapter);
 
         appAdapter = new AppAdapter();
-        appsList.setAdapter(appAdapter);
+        appsGrid.setAdapter(appAdapter);
+        updateGridColumns();
 
         loadApps();
 
@@ -121,6 +123,9 @@ public final class MainActivity extends Activity
     protected void onResume() {
         super.onResume();
         LocalSendApp.addEngineStateListener(this);
+        // Foreground service keeps the receiver alive while the app is in the background;
+        // it is stopped again when the app is closed (see onDestroy / onTaskRemoved).
+        startEngineService();
         LocalSendApp.ensureEngine();
         bindEngine();
     }
@@ -130,6 +135,29 @@ public final class MainActivity extends Activity
         super.onPause();
         LocalSendApp.removeEngineStateListener(this);
         if (engine != null) engine.setListener(null);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        // Back-pressed out of the app (not a rotation): stop the server, free the ports.
+        if (isFinishing()) {
+            LocalSendApp.shutdown();
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        updateGridColumns();
+    }
+
+    /** At least 4 columns; more on wide screens (~1 column per 90dp of width). */
+    private void updateGridColumns() {
+        if (appsGrid == null) return;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int widthDp = (int) (dm.widthPixels / dm.density);
+        appsGrid.setNumColumns(Math.max(4, widthDp / 90));
     }
 
     private void bindEngine() {
@@ -176,8 +204,10 @@ public final class MainActivity extends Activity
         transferList = findViewById(R.id.transfer_list);
         receiveStatus = findViewById(R.id.receive_status);
 
-        appsList = findViewById(R.id.apps_list);
+        appsGrid = findViewById(R.id.apps_grid);
         btnAppsSend = findViewById(R.id.btn_apps_send);
+        showSystemApps = findViewById(R.id.check_show_system);
+        appsEmpty = findViewById(R.id.apps_empty);
 
         editAlias = findViewById(R.id.edit_alias);
         textSaveDir = findViewById(R.id.text_save_dir);
@@ -385,23 +415,78 @@ public final class MainActivity extends Activity
             }
             selectedPackages.clear();
             if (appAdapter != null) appAdapter.notifyDataSetChanged();
+            updateAppsButton();
             refreshOutbox();
             showTab(0);
             Toast.makeText(this, "Apps added — pick a device to send", Toast.LENGTH_SHORT).show();
         });
+
+        showSystemApps.setChecked(getSharedPreferences("localsend", MODE_PRIVATE)
+                .getBoolean("showSystemApps", false));
+        showSystemApps.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                getSharedPreferences("localsend", MODE_PRIVATE).edit()
+                        .putBoolean("showSystemApps", checked).apply();
+                loadApps();
+            }
+        });
+
+        appsGrid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                Models.AppEntry e = apps.get(position);
+                if (!selectedPackages.remove(e.packageName)) selectedPackages.add(e.packageName);
+                appAdapter.notifyDataSetChanged();
+                updateAppsButton();
+            }
+        });
+        appsGrid.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                Models.AppEntry e = apps.get(position);
+                Toast.makeText(MainActivity.this, e.label + "\n" + e.packageName + "\n"
+                        + formatSize(e.size) + (e.split ? " · split APK" : ""), Toast.LENGTH_LONG).show();
+                return true;
+            }
+        });
+    }
+
+    private void updateAppsButton() {
+        int n = selectedPackages.size();
+        btnAppsSend.setText(n == 0 ? getString(R.string.apps_send_none) : getString(R.string.apps_send_n, n));
+        btnAppsSend.setEnabled(n > 0);
+    }
+
+    private static String formatSize(long b) {
+        if (b >= 1024L * 1024L) return String.format(java.util.Locale.US, "%.1f MB", b / (1024f * 1024f));
+        return (b / 1024) + " KB";
     }
 
     private void loadApps() {
+        final boolean includeSystem = showSystemApps != null && showSystemApps.isChecked();
+        final int gen = ++appsLoadGen;
+        appsEmpty.setText(R.string.apps_loading);
+        appsEmpty.setVisibility(View.VISIBLE);
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final List<Models.AppEntry> list = ApkUtils.getInstalledApps(MainActivity.this);
+                final List<Models.AppEntry> list =
+                        ApkUtils.getInstalledApps(MainActivity.this, includeSystem);
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        if (gen != appsLoadGen) return;
                         apps.clear();
                         apps.addAll(list);
+                        // Drop selections that are no longer visible.
+                        Set<String> visible = new HashSet<>();
+                        for (Models.AppEntry e : list) visible.add(e.packageName);
+                        selectedPackages.retainAll(visible);
                         if (appAdapter != null) appAdapter.notifyDataSetChanged();
+                        appsEmpty.setText(R.string.apps_none);
+                        appsEmpty.setVisibility(apps.isEmpty() ? View.VISIBLE : View.GONE);
+                        updateAppsButton();
                     }
                 });
             }
@@ -669,29 +754,16 @@ public final class MainActivity extends Activity
         public View getView(int position, View convertView, ViewGroup parent) {
             if (convertView == null) {
                 convertView = LayoutInflater.from(MainActivity.this)
-                        .inflate(R.layout.list_item_app, parent, false);
+                        .inflate(R.layout.grid_item_app, parent, false);
             }
             final Models.AppEntry e = apps.get(position);
+            boolean sel = selectedPackages.contains(e.packageName);
             ((ImageView) convertView.findViewById(R.id.app_icon)).setImageDrawable(e.icon);
             ((TextView) convertView.findViewById(R.id.app_label)).setText(e.label);
-            String sub = e.packageName + " · " + (e.size / 1024) + " KB"
-                    + (e.split ? " · [split]" : "");
-            ((TextView) convertView.findViewById(R.id.app_sub)).setText(sub);
-            CheckBox cb = convertView.findViewById(R.id.app_check);
-            cb.setFocusable(false);
-            cb.setClickable(false);
-            cb.setChecked(selectedPackages.contains(e.packageName));
-            convertView.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (selectedPackages.contains(e.packageName)) {
-                        selectedPackages.remove(e.packageName);
-                    } else {
-                        selectedPackages.add(e.packageName);
-                    }
-                    notifyDataSetChanged();
-                }
-            });
+            ((TextView) convertView.findViewById(R.id.app_size)).setText(formatSize(e.size));
+            convertView.findViewById(R.id.app_badge).setVisibility(e.split ? View.VISIBLE : View.GONE);
+            convertView.findViewById(R.id.app_check).setVisibility(sel ? View.VISIBLE : View.GONE);
+            convertView.setBackgroundColor(sel ? 0xFFB2DFDB : 0x00000000);
             return convertView;
         }
     }

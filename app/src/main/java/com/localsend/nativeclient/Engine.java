@@ -23,7 +23,10 @@ import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.MulticastSocket;
 import java.net.URL;
 import java.net.URLConnection;
@@ -32,6 +35,10 @@ import java.net.URLEncoder;
 import java.nio.charset.Charset;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -198,6 +205,8 @@ public final class Engine {
             saveDir = LocalSendApp.getSaveDir();
             if (saveDir != null) saveDir.mkdirs();
 
+            // Must be set before the worker threads start: they all loop on it.
+            running = true;
             acquireMulticastLock();
             startServer();
             // Multicast discovery is best-effort: if the UDP socket cannot bind
@@ -208,7 +217,6 @@ public final class Engine {
                 Log.w(TAG, "multicast disabled", e);
             }
             startAnnounce();
-            running = true;
         } catch (Exception e) {
             Log.e(TAG, "start failed", e);
             stop();
@@ -227,7 +235,9 @@ public final class Engine {
         try { if (multicastLock != null && multicastLock.isHeld()) multicastLock.release(); } catch (Exception ignored) { }
         serverSocket = null;
         mcSocket = null;
+        joinedInterfaces.clear();
         listenPort = -1;
+        Log.i(TAG, "engine stopped, ports released");
     }
 
     private void acquireMulticastLock() {
@@ -265,10 +275,12 @@ public final class Engine {
     }
 
     private void startMulticast() throws IOException {
-        mcSocket = new MulticastSocket(Constants.PORT);
-        mcSocket.setReuseAddress(true);
-        mcSocket.setSoTimeout(1000);
-        mcSocket.joinGroup(InetAddress.getByName(Constants.MULTICAST_ADDR));
+        MulticastSocket ms = new MulticastSocket(null);
+        ms.setReuseAddress(true);
+        ms.bind(new InetSocketAddress(Constants.PORT));
+        ms.setSoTimeout(1000);
+        mcSocket = ms;
+        refreshMulticastMembership();
         mcThread = new Thread(new MulticastLoop(), "localsend-mc");
         mcThread.setDaemon(true);
         mcThread.start();
@@ -284,27 +296,118 @@ public final class Engine {
     // Announcements
     // ------------------------------------------------------------------
 
+    /** Interfaces we can do LAN multicast on: up, non-loopback, multicast-capable, with IPv4. */
+    private static List<NetworkInterface> lanInterfaces() {
+        List<NetworkInterface> out = new ArrayList<>();
+        try {
+            Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces();
+            if (en == null) return out;
+            for (NetworkInterface nif : Collections.list(en)) {
+                try {
+                    if (!nif.isUp() || nif.isLoopback() || !nif.supportsMulticast()) continue;
+                    String n = nif.getName() == null ? "" : nif.getName().toLowerCase();
+                    // Skip cellular / VPN / tunnel links: multicast never reaches the LAN there.
+                    if (n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("tun")
+                            || n.startsWith("ppp") || n.startsWith("dummy") || n.startsWith("ipsec")) continue;
+                    for (InetAddress a : Collections.list(nif.getInetAddresses())) {
+                        if (a instanceof Inet4Address) {
+                            out.add(nif);
+                            break;
+                        }
+                    }
+                } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    private final Set<String> joinedInterfaces = Collections.synchronizedSet(new HashSet<String>());
+
+    /** Joins the multicast group on any LAN interface that appeared since the last call. */
+    private void refreshMulticastMembership() {
+        MulticastSocket ms = mcSocket;
+        if (ms == null) return;
+        InetSocketAddress group = new InetSocketAddress(multicastGroup(), Constants.PORT);
+        List<NetworkInterface> nifs = lanInterfaces();
+        Set<String> present = new HashSet<>();
+        for (NetworkInterface nif : nifs) {
+            present.add(nif.getName());
+            if (joinedInterfaces.contains(nif.getName())) continue;
+            try {
+                ms.joinGroup(group, nif);
+                joinedInterfaces.add(nif.getName());
+                Log.i(TAG, "multicast joined on " + nif.getName());
+            } catch (Exception e) {
+                Log.w(TAG, "multicast join on " + nif.getName() + " failed: " + e.getMessage());
+            }
+        }
+        // Forget interfaces that went away so we re-join when they come back.
+        synchronized (joinedInterfaces) {
+            joinedInterfaces.retainAll(present);
+        }
+    }
+
+    private static InetAddress multicastGroup() {
+        try {
+            return InetAddress.getByName(Constants.MULTICAST_ADDR);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private volatile String lastAnnounceProblem;
+
+    /** Logs a discovery problem once (not every tick) and clears it on recovery. */
+    private void announceProblem(String problem) {
+        if (problem == null) {
+            if (lastAnnounceProblem != null) Log.i(TAG, "announce OK again");
+        } else if (!problem.equals(lastAnnounceProblem)) {
+            Log.w(TAG, "announce: " + problem);
+        }
+        lastAnnounceProblem = problem;
+    }
+
     private void sendAnnouncement(boolean announce) {
         if (listenPort <= 0) return;
-        try {
-            JSONObject info = buildDeviceInfo(announce);
-            byte[] data = info.toString().getBytes(UTF8);
-            DatagramSocket ds = new DatagramSocket();
-            ds.setReuseAddress(true);
-            ds.send(new DatagramPacket(data, data.length, InetAddress.getByName(Constants.MULTICAST_ADDR), Constants.PORT));
-            ds.close();
-        } catch (Exception e) {
-            Log.w(TAG, "announce failed", e);
+        List<NetworkInterface> nifs = lanInterfaces();
+        if (nifs.isEmpty()) {
+            announceProblem("no LAN network (Wi-Fi/Ethernet/hotspot) - waiting");
+            return;
         }
+        byte[] data = buildDeviceInfo(announce).toString().getBytes(UTF8);
+        DatagramPacket pkt = new DatagramPacket(data, data.length, multicastGroup(), Constants.PORT);
+        int ok = 0;
+        String err = null;
+        for (NetworkInterface nif : nifs) {
+            MulticastSocket ds = null;
+            try {
+                ds = new MulticastSocket();
+                ds.setNetworkInterface(nif);
+                ds.setTimeToLive(4);
+                ds.send(pkt);
+                ok++;
+            } catch (Exception e) {
+                err = nif.getName() + ": " + e.getMessage();
+            } finally {
+                if (ds != null) ds.close();
+            }
+        }
+        announceProblem(ok > 0 ? null : err);
     }
 
     private final class AnnounceLoop implements Runnable {
         @Override
         public void run() {
+            long started = System.currentTimeMillis();
             while (running) {
+                refreshMulticastMembership();
                 sendAnnouncement(true);
+                // Announce often right after start, then back off (peers also answer
+                // our announcements via /register, so frequent repeats aren't needed).
+                long age = System.currentTimeMillis() - started;
+                long delay = age < 30000 ? 5000 : 30000;
                 try {
-                    Thread.sleep(2000);
+                    Thread.sleep(delay);
                 } catch (InterruptedException e) {
                     break;
                 }
@@ -358,7 +461,10 @@ public final class Engine {
                 } catch (java.net.SocketTimeoutException e) {
                     // expected; loop continues
                 } catch (Exception e) {
-                    if (running) Log.w(TAG, "mc error", e);
+                    if (running) {
+                        Log.w(TAG, "mc error: " + e.getMessage());
+                        try { Thread.sleep(1000); } catch (InterruptedException ie) { break; }
+                    }
                 }
             }
         }

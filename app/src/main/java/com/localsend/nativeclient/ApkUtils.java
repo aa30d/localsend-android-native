@@ -40,17 +40,25 @@ public final class ApkUtils {
 
     private ApkUtils() { }
 
-    /** All launchable third-party apps (plus a few system ones) we can share. */
-    public static List<Models.AppEntry> getInstalledApps(Context context) {
+    /**
+     * Installed apps we can share. User-installed apps are always listed; system apps
+     * (including updated ones) only when {@code includeSystem} and only if launchable.
+     */
+    public static List<Models.AppEntry> getInstalledApps(Context context, boolean includeSystem) {
         List<Models.AppEntry> out = new ArrayList<>();
         PackageManager pm = context.getPackageManager();
-        List<ApplicationInfo> apps = pm.getInstalledApplications(PackageManager.GET_META_DATA);
+        List<ApplicationInfo> apps = pm.getInstalledApplications(0);
         for (ApplicationInfo ai : apps) {
             // Skip our own app.
             if (ai.packageName.equals(context.getPackageName())) continue;
-            // Only apps that actually have a launch intent are "apps" worth sharing.
-            Intent launch = pm.getLaunchIntentForPackage(ai.packageName);
-            if (launch == null) continue;
+            boolean system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
+                    | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+            if (system) {
+                if (!includeSystem) continue;
+                // System packages without a launcher entry are services/overlays, not apps.
+                if (pm.getLaunchIntentForPackage(ai.packageName) == null) continue;
+            }
+            if (ai.sourceDir == null || !new File(ai.sourceDir).canRead()) continue;
             Models.AppEntry e = new Models.AppEntry();
             e.packageName = ai.packageName;
             e.label = pm.getApplicationLabel(ai).toString();
@@ -58,6 +66,7 @@ public final class ApkUtils {
             e.split = Build.VERSION.SDK_INT >= 21
                     && ai.splitSourceDirs != null && ai.splitSourceDirs.length > 0;
             e.size = apkSize(context, ai);
+            e.system = system;
             out.add(e);
         }
         Collections.sort(out, new Comparator<Models.AppEntry>() {

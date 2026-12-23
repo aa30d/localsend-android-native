@@ -69,6 +69,7 @@ public final class Models {
         public Drawable icon;
         public long size;
         public boolean split;
+        public boolean system;
     }
 
     /** A single received file. */

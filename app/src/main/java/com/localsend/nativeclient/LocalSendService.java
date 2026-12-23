@@ -34,7 +34,8 @@ public final class LocalSendService extends Service implements LocalSendApp.Engi
     public int onStartCommand(Intent intent, int flags, int startId) {
         LocalSendApp.ensureEngine();
         updateNotification();
-        return START_STICKY;
+        // Don't resurrect the server after the app was closed / the process killed.
+        return START_NOT_STICKY;
     }
 
     private void updateNotification() {
@@ -79,9 +80,18 @@ public final class LocalSendService extends Service implements LocalSendApp.Engi
         updateNotification();
     }
 
+    /** App swiped away from Recents: stop serving and free the ports. */
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        LocalSendApp.shutdown();
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
+    }
+
     @Override
     public void onDestroy() {
         LocalSendApp.removeEngineStateListener(this);
+        LocalSendApp.stopEngine();
         super.onDestroy();
     }
 

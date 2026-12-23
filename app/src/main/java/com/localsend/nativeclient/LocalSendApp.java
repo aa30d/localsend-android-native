@@ -41,8 +41,8 @@ public final class LocalSendApp extends Application {
         if (base == null) base = getFilesDir();
         saveDir = new File(base, "LocalSend");
         saveDir.mkdirs();
-
-        ensureEngine();
+        // The engine is started by MainActivity (and stopped when the app is closed),
+        // never just because the process was created.
     }
 
     public static String getAlias() {
@@ -87,6 +87,8 @@ public final class LocalSendApp extends Application {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final List<EngineStateListener> stateListeners = new ArrayList<>();
     private static volatile boolean starting;
+    /** False once the user closed the app: a start still in flight must shut itself down. */
+    private static volatile boolean wanted;
     private static volatile String lastError;
 
     public static boolean isStarting() {
@@ -122,6 +124,7 @@ public final class LocalSendApp extends Application {
      * block the UI thread. Listeners are notified when done.
      */
     public static synchronized void ensureEngine() {
+        wanted = true;
         if ((engine != null && engine.isRunning()) || starting) return;
         starting = true;
         lastError = null;
@@ -136,7 +139,11 @@ public final class LocalSendApp extends Application {
                     e.setAutoAccept(autoAccept);
                     e.start();
                     synchronized (LocalSendApp.class) {
-                        engine = e;
+                        if (wanted) {
+                            engine = e;
+                        } else {
+                            e.stop(); // app was closed while we were starting
+                        }
                     }
                 } catch (Throwable t) {
                     Log.e(TAG, "engine start failed", t);
@@ -149,6 +156,21 @@ public final class LocalSendApp extends Application {
                 }
             }
         }, "localsend-start").start();
+    }
+
+    /**
+     * Fully shuts down: stops the engine (closing the HTTPS + multicast sockets so the
+     * ports are free again) and the foreground service. Called when the app is closed.
+     */
+    public static synchronized void shutdown() {
+        wanted = false;
+        stopEngine();
+        try {
+            app.stopService(new android.content.Intent(app, LocalSendService.class));
+        } catch (Exception e) {
+            Log.w(TAG, "stopService", e);
+        }
+        fireStateChanged();
     }
 
     public static synchronized void stopEngine() {
