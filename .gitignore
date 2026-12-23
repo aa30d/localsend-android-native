@@ -7,4 +7,3 @@
 app/build
 /captures
 *.apk
-!app/src/main/res/raw/localsend_keystore

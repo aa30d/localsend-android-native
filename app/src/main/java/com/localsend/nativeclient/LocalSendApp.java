@@ -3,9 +3,13 @@ package com.localsend.nativeclient;
 import android.app.Application;
 import android.content.SharedPreferences;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
 /** Holds global configuration and owns the singleton {@link Engine}. */
@@ -75,19 +79,76 @@ public final class LocalSendApp extends Application {
         return engine;
     }
 
-    /** Create + start the engine if it is not already running. */
+    /** Notified on the main thread whenever the engine finished starting (or failed). */
+    public interface EngineStateListener {
+        void onEngineStateChanged();
+    }
+
+    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final List<EngineStateListener> stateListeners = new ArrayList<>();
+    private static volatile boolean starting;
+    private static volatile String lastError;
+
+    public static boolean isStarting() {
+        return starting;
+    }
+
+    public static String getLastError() {
+        return lastError;
+    }
+
+    public static void addEngineStateListener(EngineStateListener l) {
+        if (!stateListeners.contains(l)) stateListeners.add(l);
+    }
+
+    public static void removeEngineStateListener(EngineStateListener l) {
+        stateListeners.remove(l);
+    }
+
+    private static void fireStateChanged() {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                for (EngineStateListener l : new ArrayList<>(stateListeners)) {
+                    l.onEngineStateChanged();
+                }
+            }
+        });
+    }
+
+    /**
+     * Create + start the engine if it is not already running. Asynchronous: the first
+     * start generates an RSA key, which can take seconds on old devices and must not
+     * block the UI thread. Listeners are notified when done.
+     */
     public static synchronized void ensureEngine() {
-        if (engine != null && engine.isRunning()) return;
-        try {
-            engine = new Engine(app);
-            engine.setAlias(alias);
-            engine.setSaveDir(saveDir);
-            engine.setAutoAccept(autoAccept);
-            engine.start();
-        } catch (Exception e) {
-            Log.e(TAG, "engine start failed", e);
-            engine = null;
-        }
+        if ((engine != null && engine.isRunning()) || starting) return;
+        starting = true;
+        lastError = null;
+        fireStateChanged();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Engine e = new Engine(app);
+                try {
+                    e.setAlias(alias);
+                    e.setSaveDir(saveDir);
+                    e.setAutoAccept(autoAccept);
+                    e.start();
+                    synchronized (LocalSendApp.class) {
+                        engine = e;
+                    }
+                } catch (Throwable t) {
+                    Log.e(TAG, "engine start failed", t);
+                    Throwable root = t;
+                    while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+                    lastError = root.getClass().getSimpleName() + ": " + root.getMessage();
+                } finally {
+                    starting = false;
+                    fireStateChanged();
+                }
+            }
+        }, "localsend-start").start();
     }
 
     public static synchronized void stopEngine() {

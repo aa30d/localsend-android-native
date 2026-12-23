@@ -10,7 +10,7 @@ public final class Constants {
     /** We speak the LocalSend v2 protocol. */
     public static final String PROTOCOL_VERSION = "2.0";
 
-    /** TLS keystore bundled in res/raw. */
+    /** Alias/password of the in-memory keystore holding the per-device TLS identity. */
     public static final String KEYSTORE_PASSWORD = "localsend";
     public static final String KEYSTORE_ALIAS = "localsend";
 

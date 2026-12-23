@@ -50,6 +50,7 @@ android {
 }
 
 dependencies {
-    // Deliberately empty: the app uses only the framework (Holo theme) so it runs
-    // on Android 4.0+ without any support-library dependency.
+    // No runtime dependencies: the app uses only the framework (Holo theme) so it
+    // runs on Android 4.0+ without any support library. JUnit is test-only (JVM).
+    testImplementation 'junit:junit:4.13.2'
 }

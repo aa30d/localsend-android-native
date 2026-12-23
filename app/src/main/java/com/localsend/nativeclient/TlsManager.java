@@ -26,7 +26,7 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
 /**
- * Loads the bundled self-signed keystore and exposes the SSL material LocalSend needs.
+ * Loads this device's self-signed TLS identity and exposes the SSL material LocalSend needs.
  *
  * <p>Two factory flavours are provided:
  * <ul>
@@ -48,21 +48,11 @@ public final class TlsManager {
     public TlsManager(Context context) throws Exception {
         this.password = Constants.KEYSTORE_PASSWORD;
 
-        keyStore = KeyStore.getInstance("PKCS12");
-        InputStream in = null;
-        try {
-            in = context.getResources().openRawResource(R.raw.localsend_keystore);
-            keyStore.load(in, password.toCharArray());
-        } finally {
-            if (in != null) {
-                try { in.close(); } catch (IOException ignored) { }
-            }
-        }
+        DeviceIdentity id = DeviceIdentity.get(context);
+        keyStore = id.toKeyStore(Constants.KEYSTORE_ALIAS, password.toCharArray());
 
-        // Fingerprint = SHA-256 of the DER-encoded certificate.
-        String alias = findAlias(keyStore);
-        Certificate cert = keyStore.getCertificate(alias);
-        byte[] der = cert.getEncoded();
+        // Fingerprint = SHA-256 of the DER-encoded certificate (unique per install).
+        byte[] der = id.certificate.getEncoded();
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         fingerprint = toHex(md.digest(der));
 
@@ -131,17 +121,6 @@ public final class TlsManager {
                 socket.setEnabledProtocols(wanted.toArray(new String[0]));
             }
         } catch (Exception ignored) { }
-    }
-
-    private static String findAlias(KeyStore ks) throws Exception {
-        java.util.Enumeration<String> aliases = ks.aliases();
-        while (aliases.hasMoreElements()) {
-            String a = aliases.nextElement();
-            if (ks.isKeyEntry(a)) return a;
-        }
-        aliases = ks.aliases();
-        if (aliases.hasMoreElements()) return aliases.nextElement();
-        throw new IllegalStateException("no key in keystore");
     }
 
     private static String toHex(byte[] bytes) {

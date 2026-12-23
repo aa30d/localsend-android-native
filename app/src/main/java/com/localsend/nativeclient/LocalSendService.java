@@ -12,7 +12,7 @@ import android.os.IBinder;
 import android.util.Log;
 
 /** Keeps the LocalSend engine alive with a persistent foreground notification. */
-public final class LocalSendService extends Service {
+public final class LocalSendService extends Service implements LocalSendApp.EngineStateListener {
 
     private static final String CHANNEL_ID = "localsend";
     private static final int NOTIF_ID = 1;
@@ -20,6 +20,7 @@ public final class LocalSendService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        LocalSendApp.addEngineStateListener(this);
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(
                     CHANNEL_ID, "LocalSend", NotificationManager.IMPORTANCE_LOW);
@@ -48,7 +49,7 @@ public final class LocalSendService extends Service {
             Engine engine = LocalSendApp.getEngine();
             String text = (engine != null && engine.isRunning())
                     ? "Listening on port " + engine.getListenPort()
-                    : "Engine not running";
+                    : LocalSendApp.isStarting() ? "Starting…" : "Engine not running";
 
             Notification.Builder b = new Notification.Builder(this)
                     .setContentTitle("LocalSend Native")
@@ -71,6 +72,17 @@ public final class LocalSendService extends Service {
             return b.build();
         }
         return b.getNotification();
+    }
+
+    @Override
+    public void onEngineStateChanged() {
+        updateNotification();
+    }
+
+    @Override
+    public void onDestroy() {
+        LocalSendApp.removeEngineStateListener(this);
+        super.onDestroy();
     }
 
     @Override

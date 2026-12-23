@@ -39,7 +39,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-public final class MainActivity extends Activity implements Engine.EngineListener {
+public final class MainActivity extends Activity
+        implements Engine.EngineListener, LocalSendApp.EngineStateListener {
 
     private static final int REQ_PICK_FILES = 1;
 
@@ -119,12 +120,15 @@ public final class MainActivity extends Activity implements Engine.EngineListene
     @Override
     protected void onResume() {
         super.onResume();
+        LocalSendApp.addEngineStateListener(this);
+        LocalSendApp.ensureEngine();
         bindEngine();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        LocalSendApp.removeEngineStateListener(this);
         if (engine != null) engine.setListener(null);
     }
 
@@ -437,6 +441,10 @@ public final class MainActivity extends Activity implements Engine.EngineListene
             textStatus.setText(getString(R.string.running_on, ip, engine.getListenPort())
                     + "\nFingerprint: " + engine.getFingerprint().substring(0, 16) + "…"
                     + "\nSave folder: " + LocalSendApp.getSaveDir().getAbsolutePath());
+        } else if (LocalSendApp.isStarting()) {
+            textStatus.setText(R.string.starting);
+        } else if (LocalSendApp.getLastError() != null) {
+            textStatus.setText(getString(R.string.start_failed, LocalSendApp.getLastError()));
         } else {
             textStatus.setText(R.string.not_running);
         }
@@ -457,6 +465,12 @@ public final class MainActivity extends Activity implements Engine.EngineListene
                 if (deviceAdapterRef != null) deviceAdapterRef.notifyDataSetChanged();
             }
         });
+    }
+
+    @Override
+    public void onEngineStateChanged() {
+        if (engine != null && engine != LocalSendApp.getEngine()) engine.setListener(null);
+        bindEngine();
     }
 
     @Override

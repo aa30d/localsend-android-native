@@ -85,6 +85,26 @@ jobs:
             exit 1
           fi
 
+      - name: Unit tests (JVM)
+        run: |
+          if ! gradle :app:testDebugUnitTest --no-daemon --console=plain > test.log 2>&1; then
+            python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          n = 0
+          for f in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+              for tc in ET.parse(f).getroot().iter("testcase"):
+                  for fail in list(tc.findall("failure")) + list(tc.findall("error")):
+                      n += 1
+                      msg = (fail.get("message") or "") + " | " + (fail.text or "")[:600]
+                      msg = msg.replace("%", "%25").replace("\n", "%0A")
+                      print(f"::error title=test {tc.get('name')}::{msg}")
+          if not n:
+              print("::error title=test::" + open("test.log").read()[-3000:].replace("%", "%25").replace("\n", "%0A"))
+          PY
+            exit 1
+          fi
+          grep -E "tests completed|BUILD" test.log || true
+
       - name: Lint for API-level compatibility (minSdk 14)
         run: |
           gradle :app:lintDebug --no-daemon --console=plain > lint.log 2>&1 || true
