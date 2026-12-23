@@ -61,7 +61,6 @@
     <string name="toast_install_fail">Install failed.</string>
     <string name="toast_need_permission">Please allow installing unknown apps in Settings.</string>
     <string name="perm_install">Install unknown apps permission is required to install APKs.</string>
-    <string name="split_badge">SPLIT</string>
     <string name="show_system_apps">Show system apps</string>
     <string name="apps_loading">Loading apps…</string>
     <string name="apps_none">No apps to show.</string>
