@@ -1,0 +1,20 @@
+// Top-level build file for the LocalSend native Android client.
+// Intentionally dependency-free: no AndroidX, no support library, so the app
+// can run on very old Android versions (minSdk 14 / Android 4.0).
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:7.4.2'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}

@@ -1,138 +1,65 @@
-# localsend-cli
+# LocalSend Native (Android)
 
-A zero-dependency Python CLI for [LocalSend](https://localsend.org) — send and receive files between devices on your local network. No app store, no cloud, no accounts.
+A dependency-free **native Android client for the [LocalSend](https://localsend.org) v2 protocol**,
+ported from the [`localsend-cli`](https://github.com/Chordlini/localsend-cli) Python implementation.
 
-Works with any device running LocalSend (Android, iOS, Windows, macOS, Linux).
+* **Runs on very old Android** — `minSdk 14` (Android 4.0), tested target path includes Android 4.3 (API 18) and up.
+* **Zero dependencies** — no AndroidX, no support library, no external HTTP/server libs. Just the framework + a small bundled self-signed TLS keystore.
+* **Send & receive** any files over the local network via UDP multicast discovery + HTTPS.
+* **Share Android apps** — pick any installed app and send its **APK (including split APKs)** to another device.
+* **Install split APKs** — received split app bundles are installed via the `PackageInstaller` session API.
 
-## Install
+## How it works
 
-**One-liner (Linux & macOS):**
+The app implements the same protocol as `localsend-cli`:
+
+* Discovers peers on the UDP multicast group `224.0.0.167:53317`.
+* Runs a self-signed HTTPS server on port `53317` (falling back to `53318`–`53319`).
+* Speaks the LocalSend v2 REST API: `/info`, `/register`, `/prepare-upload`, `/upload`, `/cancel`.
+
+Because it is wire-compatible, it can talk to the official LocalSend apps as well as `localsend-cli`.
+
+## Building
+
+Continuous integration builds a debug APK and uploads it as a GitHub Actions artifact
+(see `.github/workflows/build.yml`). To build locally you need the Android SDK (platform 33,
+build-tools 33.0.2) and Gradle 7.5:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Chordlini/localsend-cli/master/install.sh | bash
+gradle :app:assembleDebug
+# APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The installer auto-detects your OS and puts the CLI in the right place:
-
-| OS | Install location | Dependencies |
-|----|-----------------|--------------|
-| **macOS** | `/usr/local/bin/localsend-cli` | Python 3.8+, openssl (both included with macOS) |
-| **Linux** | `~/.local/bin/localsend-cli` | Python 3.8+, openssl |
-
-**Manual install:**
+Install on a device:
 
 ```bash
-# macOS
-curl -fsSL https://raw.githubusercontent.com/Chordlini/localsend-cli/master/localsend-cli -o /usr/local/bin/localsend-cli
-chmod +x /usr/local/bin/localsend-cli
-
-# Linux
-mkdir -p ~/.local/bin
-curl -fsSL https://raw.githubusercontent.com/Chordlini/localsend-cli/master/localsend-cli -o ~/.local/bin/localsend-cli
-chmod +x ~/.local/bin/localsend-cli
+adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ## Usage
 
-### Discover devices
+1. Open the app (it starts the LocalSend engine automatically and shows a persistent notification).
+2. **Send** tab: tap *Add files* or *Add apps*, then tap a discovered device to send.
+3. **Receive** tab: keep *Auto-accept* on (default) and other devices can push files to you.
+   Received files land in `Android/data/com.localsend.nativeclient/files/Download/LocalSend/`.
+4. **Apps** tab: select one or more installed apps and *Send selected to device*.
+   When a transfer contains split APKs, use *Install APK(s)* to install the bundle.
+5. On Android 8+ you must allow *Install unknown apps* for this app (button on the Receive tab)
+   before installing received APKs.
 
-```bash
-localsend-cli discover -t 2
+## Project layout
+
 ```
-
+app/src/main/java/com/localsend/nativeclient/
+  Engine.java        # discovery, HTTPS server, send/receive client
+  TlsManager.java    # bundled self-signed keystore + trust-all client
+  ApkUtils.java      # list/share installed apps, install split APKs
+  LocalSendApp.java  # application + engine owner
+  LocalSendService.java # foreground service (keeps engine alive)
+  MainActivity.java  # UI (Send / Receive / Apps / Settings)
+app/src/main/res/raw/localsend_keystore  # bundled PKCS12 keystore
 ```
-Scanning for 2.0s...
-
-Found 2 device(s):
-
-  Fast Potato
-    IP: 192.168.0.148:53317 (https)
-    Type: desktop, Model: macOS, Protocol: v2.1
-
-  omarchy
-    IP: 192.168.0.110:53317 (https)
-    Type: headless, Model: Linux, Protocol: v2.0
-```
-
-JSON output for scripting:
-
-```bash
-localsend-cli discover --json -t 2
-```
-
-### Send files
-
-```bash
-# Send a single file
-localsend-cli send --to "Fast Potato" photo.jpg
-
-# Send multiple files
-localsend-cli send --to "Fast Potato" file1.txt file2.pdf image.png
-
-# Device name is case-insensitive substring match
-localsend-cli send --to "potato" photo.jpg
-```
-
-### Receive files
-
-```bash
-# Start listening (auto-accept all transfers)
-localsend-cli receive -y --save-dir ~/Downloads
-
-# With a custom device name
-localsend-cli --alias "My Server" receive -y --save-dir ~/incoming
-```
-
-Press `Ctrl+C` to stop the receiver.
-
-## Flags
-
-| Flag | Scope | Description |
-|------|-------|-------------|
-| `--alias NAME` | **Global** (before subcommand) | Device name to advertise on the network |
-| `--to NAME` | `send` | Target device (case-insensitive substring match) |
-| `-t N` | `discover` | Scan duration in seconds (default: 3) |
-| `--json` | `discover` | Machine-readable JSON output |
-| `--save-dir DIR` | `receive` | Where to save received files (default: `~/Downloads`) |
-| `-y` | `receive` | Auto-accept all incoming transfers |
-
-> **Note:** `--alias` is a global flag and MUST come before the subcommand:
-> ```bash
-> # Correct
-> localsend-cli --alias "My PC" receive -y
->
-> # Wrong — will error
-> localsend-cli receive --alias "My PC" -y
-> ```
-
-## How it works
-
-- Uses the [LocalSend v2 protocol](https://github.com/localsend/protocol)
-- Discovers devices via UDP multicast on `224.0.0.167:53317`
-- Transfers files over HTTPS with self-signed TLS certificates
-- Zero dependencies beyond Python stdlib + `openssl`
-- Single-file script — no pip install needed
-
-## Integration
-
-This CLI is used by the [Curtis Bot](https://github.com/Chordlini/curtis-bot) LocalSend skill for OpenClaw, enabling file transfers between your phone and server via Telegram buttons.
-
-Install the OpenClaw skill:
-```bash
-npx clawhub install localsend
-```
-
-## Troubleshooting
-
-| Problem | Fix |
-|---------|-----|
-| `unrecognized arguments: --alias` | Move `--alias` BEFORE the subcommand |
-| No devices found | Open LocalSend on target device, same WiFi, screen on |
-| Port 53317 in use | Normal — CLI auto-falls back to 53318/53319 |
-| Transfer declined (403) | Use `-y` flag on the receiver side |
-| Transfer hangs | Large file on slow WiFi — wait it out |
-| `openssl: command not found` | Install OpenSSL: `sudo apt install openssl` or `brew install openssl` |
 
 ## License
 
-MIT
+MIT (same as `localsend-cli`).

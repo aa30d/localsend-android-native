@@ -1,0 +1,53 @@
+apply plugin: 'com.android.application'
+
+android {
+    compileSdkVersion 33
+    buildToolsVersion '33.0.2'
+
+    defaultConfig {
+        applicationId "com.localsend.nativeclient"
+        namespace "com.localsend.nativeclient"
+        minSdkVersion 14
+        targetSdkVersion 33
+        versionCode 1
+        versionName "1.0"
+        // No native code; keep the build fast and small.
+        vectorDrawables.useSupportLibrary = false
+    }
+
+    compileOptions {
+        // Java 11 bytecode keeps compatibility with the broad device range we target.
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    buildTypes {
+        debug {
+            // Debug-signed APKs are fully installable and what CI ships as an artifact.
+            signingConfig signingConfigs.debug
+            minifyEnabled false
+        }
+        release {
+            // Reuse the auto-generated debug keystore so the release build is also
+            // installable without a separate signing setup in CI.
+            signingConfig signingConfigs.debug
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+
+    // aapt2 is required by AGP 3.0+, but keep it explicit for old-minSdk builds.
+    aaptOptions {
+        noCompress 'p12', 'keystore'
+    }
+
+    lintOptions {
+        abortOnError false
+        disable 'MissingTranslation', 'OldTargetApi'
+    }
+}
+
+dependencies {
+    // Deliberately empty: the app uses only the framework (Holo theme) so it runs
+    // on Android 4.0+ without any support-library dependency.
+}

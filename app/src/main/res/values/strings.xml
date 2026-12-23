@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LocalSend Native</string>
+
+    <!-- Tabs -->
+    <string name="tab_send">Send</string>
+    <string name="tab_receive">Receive</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- Send tab -->
+    <string name="send_hint">Pick files / apps, then tap a device to send.</string>
+    <string name="btn_add_files">Add files</string>
+    <string name="btn_add_apps">Add apps</string>
+    <string name="btn_clear">Clear</string>
+    <string name="btn_scan">Scan</string>
+    <string name="outbox_empty">Nothing selected to send.</string>
+    <string name="devices_title">Nearby devices</string>
+    <string name="no_devices">No devices found. Make sure the other device runs LocalSend on the same Wi-Fi.</string>
+    <string name="sending_to">Sending to %s…</string>
+    <string name="sent_summary">Sent %1$d of %2$d file(s).</string>
+
+    <!-- Receive tab -->
+    <string name="receive_title">Incoming &amp; received</string>
+    <string name="auto_accept">Auto-accept transfers</string>
+    <string name="received_empty">No transfers yet.</string>
+    <string name="incoming_from">Incoming from %1$s (%2$s)</string>
+    <string name="btn_accept">Accept</string>
+    <string name="btn_decline">Decline</string>
+    <string name="btn_install">Install APK(s)</string>
+    <string name="btn_open_folder">Open folder</string>
+    <string name="installing">Installing…</string>
+
+    <!-- Apps tab -->
+    <string name="apps_title">Installed apps (share APK)</string>
+    <string name="apps_empty">No apps found.</string>
+    <string name="split_badge">split</string>
+    <string name="btn_share_this_app">Share</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="device_name">Device name</string>
+    <string name="save_dir">Save folder</string>
+    <string name="about">LocalSend Native — a zero-dependency Android client for the LocalSend v2 protocol. Based on the localsend-cli Python implementation.</string>
+    <string name="enable_install_title">Enable app installs</string>
+    <string name="enable_install_summary">Android 8+ requires you to allow installing unknown apps for this app.</string>
+    <string name="btn_enable_install">Open settings</string>
+    <string name="protocol_version">Protocol: v2.0</string>
+
+    <!-- Misc -->
+    <string name="not_running">Engine not running.</string>
+    <string name="starting">Starting LocalSend engine…</string>
+    <string name="running_on">Listening on %1$s (port %2$d)</string>
+    <string name="toast_sent">Transfer finished.</string>
+    <string name="toast_failed">Transfer failed.</string>
+    <string name="toast_no_target">Select a device first.</string>
+    <string name="toast_empty">Nothing to send.</string>
+    <string name="toast_install_started">Install started — confirm in the system installer.</string>
+    <string name="toast_install_ok">App installed.</string>
+    <string name="toast_install_fail">Install failed.</string>
+    <string name="toast_need_permission">Please allow installing unknown apps in Settings.</string>
+    <string name="perm_install">Install unknown apps permission is required to install APKs.</string>
+</resources>
