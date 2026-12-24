@@ -41,7 +41,7 @@
     <string name="settings_title">Settings</string>
     <string name="device_name">Device name</string>
     <string name="save_dir">Save folder</string>
-    <string name="about">LocalSend Native — a zero-dependency Android client for the LocalSend v2 protocol. Based on the localsend-cli Python implementation.</string>
+    <string name="about">LocalSend Native — a lightweight Android client for the LocalSend v2 protocol. Based on the localsend-cli Python implementation.</string>
     <string name="enable_install_title">Enable app installs</string>
     <string name="enable_install_summary">Android 8+ requires you to allow installing unknown apps for this app.</string>
     <string name="btn_enable_install">Open settings</string>
@@ -67,4 +67,15 @@
     <string name="apps_send_none">Tap apps to select</string>
     <string name="apps_send_n">Send %1$d selected app(s)</string>
     <string name="storage_denied">Storage permission denied: files are saved in the app folder instead of Download/LocalSend.</string>
+    <!-- Progress / errors -->
+    <string name="sending_file">Sending to %1$s: %2$s</string>
+    <string name="receiving_from">Receiving from %1$s: %2$s</string>
+    <string name="sent_detail">Sent %1$d of %2$d file(s) · %3$s in %4$s (avg %5$s/s)</string>
+    <string name="error_title">Error</string>
+    <string name="btn_copy">Copy</string>
+    <string name="btn_close">Close</string>
+    <string name="copied">Copied to clipboard</string>
+    <string name="tap_to_copy_hint">(tap for details, long-press to copy)</string>
+    <string name="read_failed">Cannot read \"%1$s\":\n%2$s</string>
+    <string name="added_n_files">Added %1$d file(s)</string>
 </resources>

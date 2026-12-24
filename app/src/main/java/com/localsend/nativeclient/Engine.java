@@ -67,6 +67,9 @@ public final class Engine {
         void onTransferComplete(Models.ReceivedTransfer t);
 
         void onFileReceived(Models.ReceivedTransfer t, Models.ReceivedFile f);
+
+        /** Byte-level progress of an incoming transfer; {@code null} when it ended. */
+        void onReceiveProgress(Models.Progress p);
     }
 
     public interface SendCallback {
@@ -75,6 +78,9 @@ public final class Engine {
         void onError(String msg);
 
         void onProgress(int done, int total);
+
+        /** Byte-level progress (throttled, called from the send thread). */
+        void onBytes(Models.Progress p);
 
         void onDone(int sent, int total);
     }
@@ -102,7 +108,14 @@ public final class Engine {
     private Thread announceThread;
     private WifiManager.MulticastLock multicastLock;
 
-    private SSLServerSocket serverSocket;
+    private java.net.ServerSocket serverSocket;
+
+    /**
+     * Android 4.x lacks AES-GCM / modern ECDHE and keeps TLS 1.2 off, so official LocalSend
+     * peers reject its handshakes. Below Lollipop we use the bundled BouncyCastle TLS stack.
+     */
+    static final boolean USE_LEGACY_TLS = Build.VERSION.SDK_INT < 21;
+    private LegacyTls legacyTls;
     private int listenPort = -1;
     private Thread serverThread;
 
@@ -113,6 +126,7 @@ public final class Engine {
     private Map<String, String> fileTokens;
     private Map<String, JSONObject> fileMeta;
     private Models.ReceivedTransfer currentTransfer;
+    private volatile RateMeter receiveMeter;
     private final List<Models.ReceivedTransfer> transfers = new ArrayList<>();
 
     // Manual-accept queue.
@@ -197,6 +211,10 @@ public final class Engine {
         try {
             tls = new TlsManager(appContext);
             fingerprint = tls.getFingerprint();
+            if (USE_LEGACY_TLS) {
+                DeviceIdentity id = DeviceIdentity.get(appContext);
+                legacyTls = new LegacyTls(id.privateKey, id.certificate);
+            }
             alias = LocalSendApp.getAlias();
             saveDir = LocalSendApp.getSaveDir();
             if (saveDir != null) saveDir.mkdirs();
@@ -253,9 +271,18 @@ public final class Engine {
         SSLServerSocketFactory ssf = tls.getServerSocketFactory();
         for (int p : new int[]{Constants.PORT, Constants.PORT + 1, Constants.PORT + 2, Constants.PORT + 3}) {
             try {
-                SSLServerSocket ss = (SSLServerSocket) ssf.createServerSocket(p);
-                ss.setReuseAddress(true);
-                TlsManager.enableAllProtocols(ss);
+                java.net.ServerSocket ss;
+                if (legacyTls != null) {
+                    // Plain TCP; the TLS handshake is done by BouncyCastle per connection.
+                    ss = new java.net.ServerSocket();
+                    ss.setReuseAddress(true);
+                    ss.bind(new InetSocketAddress(p));
+                } else {
+                    SSLServerSocket sss = (SSLServerSocket) ssf.createServerSocket(p);
+                    sss.setReuseAddress(true);
+                    TlsManager.enableAllProtocols(sss);
+                    ss = sss;
+                }
                 ss.setSoTimeout(0);
                 serverSocket = ss;
                 listenPort = p;
@@ -600,8 +627,8 @@ public final class Engine {
         public void run() {
             while (running && serverSocket != null && !serverSocket.isClosed()) {
                 try {
-                    final SSLSocket sock = (SSLSocket) serverSocket.accept();
-                    TlsManager.enableAllProtocols(sock);
+                    final java.net.Socket sock = serverSocket.accept();
+                    if (sock instanceof SSLSocket) TlsManager.enableAllProtocols((SSLSocket) sock);
                     sock.setSoTimeout(Constants.READ_TIMEOUT_MS);
                     new Thread(new ConnectionHandler(sock), "localsend-conn").start();
                 } catch (IOException e) {
@@ -612,18 +639,32 @@ public final class Engine {
     }
 
     private final class ConnectionHandler implements Runnable {
-        private final SSLSocket socket;
+        private final java.net.Socket socket;
 
-        ConnectionHandler(SSLSocket socket) {
+        ConnectionHandler(java.net.Socket socket) {
             this.socket = socket;
         }
 
         @Override
         public void run() {
             OutputStream out = null;
+            LegacyTls.Conn conn = null;
             try {
-                out = socket.getOutputStream();
-                HttpIo.Request req = HttpIo.read(socket.getInputStream());
+                InputStream in;
+                if (legacyTls != null) {
+                    try {
+                        conn = legacyTls.accept(socket);
+                    } catch (Exception e) {
+                        Log.w(TAG, "TLS handshake from " + socket.getInetAddress() + " failed: " + e);
+                        return;
+                    }
+                    in = conn.in();
+                    out = new java.io.BufferedOutputStream(conn.out(), 16 * 1024);
+                } else {
+                    in = socket.getInputStream();
+                    out = socket.getOutputStream();
+                }
+                HttpIo.Request req = HttpIo.read(in);
                 if (req == null) {
                     respondMessage(out, 400, "Bad request");
                     return;
@@ -636,6 +677,10 @@ public final class Engine {
                     try { respondMessage(out, 500, "Unknown error by receiver"); } catch (Exception ignored) { }
                 }
             } finally {
+                if (out != null) {
+                    try { out.flush(); } catch (Exception ignored) { }
+                }
+                if (conn != null) conn.close();
                 try { socket.close(); } catch (Exception ignored) { }
             }
         }
@@ -724,6 +769,10 @@ public final class Engine {
         fileTokens = null;
         fileMeta = null;
         currentTransfer = null;
+        if (receiveMeter != null) {
+            receiveMeter = null;
+            postReceiveProgress(null);
+        }
         finishedFiles.clear();
         activeUploads = 0;
         if (t != null && !t.files.isEmpty()) {
@@ -823,6 +872,7 @@ public final class Engine {
                 currentTransfer.time = System.currentTimeMillis();
                 currentTransfer.fileCount = files.length();
                 currentTransfer.totalSize = total;
+                receiveMeter = new RateMeter(false, senderName, total, files.length());
             }
 
             JSONObject resp = new JSONObject();
@@ -894,12 +944,15 @@ public final class Engine {
             MessageDigest md = sha != null ? MessageDigest.getInstance("SHA-256") : null;
             byte[] buf = new byte[Constants.CHUNK];
             int n;
+            RateMeter meter = receiveMeter;
+            if (meter != null) meter.setCurrentFile(fname);
             try {
                 while ((n = req.body.read(buf)) != -1) {
                     dest.out.write(buf, 0, n);
                     if (md != null) md.update(buf, 0, n);
                     copied += n;
                     sessionLastActivity = System.currentTimeMillis();
+                    if (meter != null && meter.add(n)) postReceiveProgress(meter.snapshot());
                 }
             } finally {
                 dest.out.close();
@@ -929,6 +982,10 @@ public final class Engine {
                 tr = currentTransfer;
                 tr.files.add(rf);
                 finishedFiles.add(fid);
+                if (receiveMeter != null) {
+                    receiveMeter.fileDone();
+                    postReceiveProgress(receiveMeter.snapshot());
+                }
                 if (finishedFiles.size() >= fileTokens.size()) done = finishSessionLocked();
             }
         }
@@ -1087,7 +1144,7 @@ public final class Engine {
                         m.put("fileType", fs.mime);
                         m.put("sha256", JSONObject.NULL);
                         m.put("preview", JSONObject.NULL);
-                        long mod = fs.file.lastModified();
+                        long mod = fs.modified;
                         if (mod > 0) {
                             JSONObject md = new JSONObject();
                             md.put("modified", iso.format(new java.util.Date(mod)));
@@ -1137,7 +1194,18 @@ public final class Engine {
                     if (tokens == null) tokens = new JSONObject();
 
                     // Receiver may accept only some files (partial accept).
-                    int accepted = tokens.length();
+                    int accepted = 0;
+                    long acceptedBytes = 0;
+                    Iterator<String> ci = tokens.keys();
+                    while (ci.hasNext()) {
+                        String fid = ci.next();
+                        Models.FileSpec fs = idToSpec.get(fid);
+                        if (fs == null || tokens.isNull(fid) || tokens.optString(fid, "").isEmpty()) continue;
+                        accepted++;
+                        acceptedBytes += fs.size;
+                    }
+                    RateMeter meter = new RateMeter(true, target.alias, acceptedBytes, accepted);
+                    if (cb != null) cb.onBytes(meter.snapshot());
                     int sent = 0;
                     Iterator<String> it = tokens.keys();
                     while (it.hasNext()) {
@@ -1146,20 +1214,28 @@ public final class Engine {
                         if (token == null || token.isEmpty()) continue;
                         Models.FileSpec fs = idToSpec.get(fid);
                         if (fs == null) continue;
-                        int st = uploadFile(base, sessionId, fid, token, fs);
+                        meter.setCurrentFile(fs.name);
+                        int st = uploadFile(base, sessionId, fid, token, fs, meter, cb);
                         if (st == 200 || st == 204) {
                             sent++;
+                            meter.fileDone();
                         } else if (st == 403 || st == 409) {
                             if (cb != null) cb.onError("Receiver aborted the transfer (HTTP " + st + ").");
                             return;
+                        } else {
+                            if (cb != null) cb.onError("Upload of " + fs.name + " failed (HTTP " + st + ").");
+                            return;
                         }
-                        if (cb != null) cb.onProgress(sent, accepted);
+                        if (cb != null) {
+                            cb.onBytes(meter.snapshot());
+                            cb.onProgress(sent, accepted);
+                        }
                     }
                     finished = sent == accepted;
                     if (cb != null) cb.onDone(sent, accepted);
                 } catch (Exception e) {
                     Log.w(TAG, "send failed", e);
-                    if (cb != null) cb.onError(e.getMessage());
+                    if (cb != null) cb.onError(describeError(e));
                 } finally {
                     // Spec 4.3: tell the receiver to drop an unfinished session.
                     if (sessionId != null && !finished) {
@@ -1173,7 +1249,7 @@ public final class Engine {
         }, "localsend-send").start();
     }
 
-    private List<Models.FileSpec> expand(List<Models.OutboxItem> items) {
+    private List<Models.FileSpec> expand(List<Models.OutboxItem> items) throws IOException {
         List<Models.FileSpec> out = new ArrayList<>();
         for (Models.OutboxItem it : items) {
             if (it.type == Models.OutboxItem.TYPE_FILE) {
@@ -1181,6 +1257,9 @@ public final class Engine {
                 if (f.exists() && f.isFile()) {
                     out.add(new Models.FileSpec(f, f.getName(), f.length(), guessMime(f.getName())));
                 }
+            } else if (it.type == Models.OutboxItem.TYPE_URI) {
+                Models.FileSpec fs = specForUri(it);
+                out.add(fs);
             } else if (it.type == Models.OutboxItem.TYPE_APP) {
                 List<ApkUtils.ApkFile> apks = ApkUtils.getAppApks(appContext, it.packageName);
                 String sane = sanitize(it.label);
@@ -1197,13 +1276,71 @@ public final class Engine {
         return out;
     }
 
-    private int uploadFile(String base, String sessionId, String fileId, String token, Models.FileSpec fs) {
+    /** Builds an upload spec for a content URI; counts the bytes if the provider didn't say. */
+    private Models.FileSpec specForUri(Models.OutboxItem it) throws IOException {
+        String name = it.label != null && !it.label.isEmpty() ? it.label : "file";
+        String mime = it.mime != null ? it.mime : guessMime(name);
+        long size = it.size;
+        if (size < 0) {
+            InputStream in = openSource(it.uri);
+            try {
+                size = copy(in, new OutputStream() {
+                    @Override public void write(int b) { }
+                    @Override public void write(byte[] b, int off, int len) { }
+                }, -1, null, null);
+            } finally {
+                try { in.close(); } catch (Exception ignored) { }
+            }
+            it.size = size;
+        }
+        Models.FileSpec fs = new Models.FileSpec(null, name, size, mime);
+        fs.uri = it.uri;
+        return fs;
+    }
+
+    private InputStream openSource(String uri) throws IOException {
+        android.net.Uri u = android.net.Uri.parse(uri);
+        InputStream in;
+        try {
+            in = appContext.getContentResolver().openInputStream(u);
+        } catch (SecurityException e) {
+            throw new IOException("No permission to read " + u.getLastPathSegment()
+                    + " (re-add the file): " + e.getMessage());
+        }
+        if (in == null) throw new IOException("Cannot open " + uri);
+        return in;
+    }
+
+    private InputStream openSpec(Models.FileSpec fs) throws IOException {
+        if (fs.file != null) return new FileInputStream(fs.file);
+        return openSource(fs.uri);
+    }
+
+    /** Uploads one file; returns the HTTP status, throws on network / TLS failures. */
+    private int uploadFile(String base, String sessionId, String fileId, String token, Models.FileSpec fs,
+                           final RateMeter meter, final SendCallback cb) throws IOException {
         HttpURLConnection con = null;
         try {
             String url = base + "/upload"
                     + "?sessionId=" + URLEncoder.encode(sessionId, "UTF-8")
                     + "&fileId=" + URLEncoder.encode(fileId, "UTF-8")
                     + "&token=" + URLEncoder.encode(token, "UTF-8");
+            if (useLegacyClient(url)) {
+                final InputStream src = openSpec(fs);
+                final long size = fs.size;
+                try {
+                    SimpleHttpClient.Response r = SimpleHttpClient.request("POST", url, fs.mime, size,
+                            new SimpleHttpClient.Body() {
+                                @Override
+                                public void writeTo(OutputStream out) throws IOException {
+                                    copy(src, out, size, meter, cb);
+                                }
+                            }, Constants.CONNECT_TIMEOUT_MS, 120000, 1 << 20);
+                    return r.code;
+                } finally {
+                    try { src.close(); } catch (Exception ignored) { }
+                }
+            }
             con = open(url);
             con.setRequestMethod("POST");
             con.setConnectTimeout(Constants.CONNECT_TIMEOUT_MS);
@@ -1211,10 +1348,10 @@ public final class Engine {
             con.setRequestProperty("Content-Type", fs.mime);
             setFixedLength(con, fs.size);
             con.setDoOutput(true);
-            FileInputStream fis = new FileInputStream(fs.file);
+            InputStream fis = openSpec(fs);
             try {
                 OutputStream os = con.getOutputStream();
-                copy(fis, os, fs.size);
+                copy(fis, os, fs.size, meter, cb);
                 os.flush();
                 os.close();
             } finally {
@@ -1223,9 +1360,6 @@ public final class Engine {
             int code = con.getResponseCode();
             readAll(code < 400 ? con.getInputStream() : con.getErrorStream());
             return code;
-        } catch (Exception e) {
-            Log.w(TAG, "upload failed: " + e);
-            return -1;
         } finally {
             if (con != null) con.disconnect();
         }
@@ -1260,6 +1394,23 @@ public final class Engine {
         Result r = new Result();
         HttpURLConnection con = null;
         try {
+            if (useLegacyClient(url)) {
+                final byte[] data = json == null ? new byte[0] : json.toString().getBytes(UTF8);
+                SimpleHttpClient.Response sr = SimpleHttpClient.request("POST", url,
+                        json != null ? "application/json" : null, data.length,
+                        new SimpleHttpClient.Body() {
+                            @Override
+                            public void writeTo(OutputStream out) throws IOException {
+                                out.write(data);
+                            }
+                        }, connectTimeout, readTimeout, 4 << 20);
+                r.code = sr.code;
+                r.body = sr.bodyText();
+                if (sr.peerCertificate != null) {
+                    r.certFingerprint = toHex(MessageDigest.getInstance("SHA-256").digest(sr.peerCertificate));
+                }
+                return r;
+            }
             con = open(url);
             con.setRequestMethod("POST");
             con.setConnectTimeout(connectTimeout);
@@ -1287,11 +1438,15 @@ public final class Engine {
         } catch (Exception e) {
             if (!quiet) Log.w(TAG, "POST " + url + " failed: " + e);
             r.code = -1;
-            r.body = e.getMessage();
+            r.body = describeError(e);
         } finally {
             if (con != null) con.disconnect();
         }
         return r;
+    }
+
+    private boolean useLegacyClient(String url) {
+        return USE_LEGACY_TLS && url.regionMatches(true, 0, "https:", 0, 6);
     }
 
     private static class Result {
@@ -1345,7 +1500,8 @@ public final class Engine {
         }
     }
 
-    private static long copy(InputStream in, OutputStream out, long limit) throws IOException {
+    private static long copy(InputStream in, OutputStream out, long limit,
+                             RateMeter meter, SendCallback cb) throws IOException {
         byte[] buf = new byte[Constants.CHUNK];
         long total = 0;
         boolean unlimited = limit <= 0;
@@ -1356,6 +1512,7 @@ public final class Engine {
             if (n < 0) break;
             out.write(buf, 0, n);
             total += n;
+            if (meter != null && meter.add(n) && cb != null) cb.onBytes(meter.snapshot());
             if (!unlimited && total >= limit) break;
         }
         return total;
@@ -1427,6 +1584,51 @@ public final class Engine {
                 if (listener != null) listener.onTransferComplete(t);
             }
         });
+    }
+
+    private void postReceiveProgress(final Models.Progress p) {
+        if (listener == null) return;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (listener != null) listener.onReceiveProgress(p);
+            }
+        });
+    }
+
+    /**
+     * Human-readable error including the exception type, so TLS problems on old Android
+     * ("SSLHandshakeException: ... handshake failure") are recognisable in bug reports.
+     */
+    static String describeError(Throwable e) {
+        StringBuilder sb = new StringBuilder();
+        Throwable t = e;
+        int depth = 0;
+        while (t != null && depth < 4) {
+            if (depth > 0) sb.append("\n  caused by: ");
+            sb.append(t.getClass().getSimpleName());
+            if (t.getMessage() != null) sb.append(": ").append(t.getMessage());
+            Throwable c = t.getCause();
+            if (c == t) break;
+            t = c;
+            depth++;
+        }
+        if (isTlsError(e)) {
+            sb.append("\n\n").append(TlsManager.tlsHint());
+        }
+        return sb.toString();
+    }
+
+    /** True for system (javax.net.ssl) and BouncyCastle (org.bouncycastle.tls) TLS failures. */
+    private static boolean isTlsError(Throwable e) {
+        int depth = 0;
+        for (Throwable t = e; t != null && depth < 8; t = t.getCause(), depth++) {
+            if (t instanceof javax.net.ssl.SSLException) return true;
+            String n = t.getClass().getName();
+            if (n.startsWith("org.bouncycastle.tls") || n.contains("SSL")) return true;
+            if (t.getCause() == t) break;
+        }
+        return false;
     }
 
     private void postFileReceived(final Models.ReceivedTransfer t, final Models.ReceivedFile f) {

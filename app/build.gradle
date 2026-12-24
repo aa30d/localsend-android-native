@@ -25,14 +25,18 @@ android {
         debug {
             // Debug-signed APKs are fully installable and what CI ships as an artifact.
             signingConfig signingConfigs.debug
-            minifyEnabled false
+            // R8 shrinks the bundled BouncyCastle TLS stack below the 64K-method single-dex
+            // limit (minSdk 14 has no native multidex). App code is kept as-is (see rules).
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         release {
             // Reuse the auto-generated debug keystore so the release build is also
             // installable without a separate signing setup in CI.
             signingConfig signingConfigs.debug
-            minifyEnabled false
+            minifyEnabled true
             shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 
@@ -43,14 +47,19 @@ android {
 
     lintOptions {
         abortOnError false
-        disable 'MissingTranslation', 'OldTargetApi'
+        // InvalidPackage: BouncyCastle references javax.naming etc. in code we never call.
+        disable 'MissingTranslation', 'OldTargetApi', 'InvalidPackage'
         error 'NewApi'
         xmlReport true
     }
 }
 
 dependencies {
-    // No runtime dependencies: the app uses only the framework (Holo theme) so it
-    // runs on Android 4.0+ without any support library. JUnit is test-only (JVM).
+    // The UI uses only the framework (Holo theme, no support library) so it runs on
+    // Android 4.0+. The single runtime dependency is BouncyCastle's pure-Java TLS stack,
+    // used on Android < 5 whose system TLS cannot talk to modern LocalSend peers.
+    // The jdk15to18 flavour avoids Java 8+ APIs that old Dalvik lacks.
+    implementation 'org.bouncycastle:bcprov-jdk15to18:1.80'
+    implementation 'org.bouncycastle:bctls-jdk15to18:1.80'
     testImplementation 'junit:junit:4.13.2'
 }
