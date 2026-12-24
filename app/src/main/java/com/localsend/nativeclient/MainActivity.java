@@ -117,6 +117,30 @@ public final class MainActivity extends Activity
         loadApps();
 
         showTab(0);
+        requestStorageIfNeeded();
+    }
+
+    private static final int REQ_STORAGE = 2;
+
+    /** Android 6-10 need WRITE_EXTERNAL_STORAGE for Download/LocalSend (11+ does not). */
+    private void requestStorageIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 23 && Build.VERSION.SDK_INT <= 29
+                && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_STORAGE) {
+            LocalSendApp.refreshSaveDir();
+            refreshStatus();
+            if (!LocalSendApp.isUsingPublicSaveDir()) {
+                Toast.makeText(this, R.string.storage_denied, Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     @Override

@@ -37,10 +37,7 @@ public final class LocalSendApp extends Application {
         }
         autoAccept = sp.getBoolean("autoAccept", true);
 
-        File base = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-        if (base == null) base = getFilesDir();
-        saveDir = new File(base, "LocalSend");
-        saveDir.mkdirs();
+        saveDir = resolveSaveDir(this);
         // The engine is started by MainActivity (and stopped when the app is closed),
         // never just because the process was created.
     }
@@ -63,6 +60,52 @@ public final class LocalSendApp extends Application {
         autoAccept = v;
         app.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("autoAccept", v).apply();
         if (engine != null) engine.setAutoAccept(v);
+    }
+
+    /** Public Download/LocalSend (what users expect), if we can write there. */
+    public static File publicSaveDir() {
+        return new File(Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS), "LocalSend");
+    }
+
+    /** App-private folder used only when the public one isn't writable. */
+    public static File privateSaveDir(android.content.Context c) {
+        File base = c.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (base == null) base = c.getFilesDir();
+        return new File(base, "LocalSend");
+    }
+
+    /**
+     * Picks Download/LocalSend when writable: always on Android 11+ (scoped storage lets
+     * apps create files in Download/ by path), on 6-10 once WRITE_EXTERNAL_STORAGE is
+     * granted (10 also needs requestLegacyExternalStorage), and on 4.x/5.x by default.
+     */
+    static File resolveSaveDir(android.content.Context c) {
+        File pub = publicSaveDir();
+        if (Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
+            try {
+                pub.mkdirs();
+                File probe = new File(pub, ".localsend-write-test-" + android.os.Process.myPid());
+                java.io.FileOutputStream fo = new java.io.FileOutputStream(probe);
+                fo.close();
+                probe.delete();
+                return pub;
+            } catch (Exception e) {
+                Log.w(TAG, "public Download/LocalSend not writable: " + e.getMessage());
+            }
+        }
+        File priv = privateSaveDir(c);
+        priv.mkdirs();
+        return priv;
+    }
+
+    public static boolean isUsingPublicSaveDir() {
+        return saveDir != null && saveDir.equals(publicSaveDir());
+    }
+
+    /** Re-evaluates the save folder, e.g. after the storage permission was granted. */
+    public static void refreshSaveDir() {
+        setSaveDir(resolveSaveDir(app));
     }
 
     public static File getSaveDir() {
