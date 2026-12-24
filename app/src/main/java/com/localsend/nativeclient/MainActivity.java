@@ -135,6 +135,9 @@ public final class MainActivity extends Activity
         showTab(0);
         requestStorageIfNeeded();
         handleShareIntent(getIntent());
+        if (getIntent() != null && getIntent().getBooleanExtra("selftest_tls", false)) {
+            SelfTest.runAsync(getApplicationContext());
+        }
     }
 
     @Override
