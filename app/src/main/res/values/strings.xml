@@ -66,4 +66,5 @@
     <string name="apps_none">No apps to show.</string>
     <string name="apps_send_none">Tap apps to select</string>
     <string name="apps_send_n">Send %1$d selected app(s)</string>
+    <string name="storage_denied">Storage permission denied: files are saved in the app folder instead of Download/LocalSend.</string>
 </resources>

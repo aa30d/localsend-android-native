@@ -13,9 +13,16 @@ ported from the [`localsend-cli`](https://github.com/Chordlini/localsend-cli) Py
 
 The app implements the same protocol as `localsend-cli`:
 
-* Discovers peers on the UDP multicast group `224.0.0.167:53317`.
-* Runs a self-signed HTTPS server on port `53317` (falling back to `53318`–`53319`).
-* Speaks the LocalSend v2 REST API: `/info`, `/register`, `/prepare-upload`, `/upload`, `/cancel`.
+* Follows the official [LocalSend protocol v2](https://github.com/localsend/protocol):
+  * discovery via UDP multicast `224.0.0.167:53317` (reply only to `announce: true`,
+    via `POST /register`, multicast fallback) and the HTTP "legacy" subnet scan (§3.2)
+    when you tap *Scan*;
+  * `/register` answers with this device's info, the fingerprint is the SHA-256 of the
+    per-install self-signed certificate (§2);
+  * upload API `/prepare-upload` → `/upload` → `/cancel` with all status codes
+    (204, 400, 401, 403, 409, 422 sha256 mismatch, 429, 500), uploader-IP checks,
+    parallel uploads, chunked request bodies and stale-session expiry.
+* Runs the HTTPS server on port `53317` (falling back to `53318`–`53320`).
 
 Because it is wire-compatible, it can talk to the official LocalSend apps as well as `localsend-cli`.
 
@@ -42,7 +49,8 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 1. Open the app (it starts the LocalSend engine automatically and shows a persistent notification).
 2. **Send** tab: tap *Add files* or *Add apps*, then tap a discovered device to send.
 3. **Receive** tab: keep *Auto-accept* on (default) and other devices can push files to you.
-   Received files land in `Android/data/com.localsend.nativeclient/files/Download/LocalSend/`.
+   Received files land in the public **`Download/LocalSend/`** folder (Android 6–10 ask for the
+   storage permission once; if it is denied, files go to the app's private folder instead).
 4. **Apps** tab: select one or more installed apps and *Send selected to device*.
    When a transfer contains split APKs, use *Install APK(s)* to install the bundle.
 5. On Android 8+ you must allow *Install unknown apps* for this app (button on the Receive tab)

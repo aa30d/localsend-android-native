@@ -11,9 +11,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -29,11 +27,11 @@ import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.MulticastSocket;
 import java.net.URL;
-import java.net.URLConnection;
-import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.Charset;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Locale;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -114,8 +112,6 @@ public final class Engine {
     private String senderIp;
     private Map<String, String> fileTokens;
     private Map<String, JSONObject> fileMeta;
-    private int receivedCount;
-    private int expectedCount;
     private Models.ReceivedTransfer currentTransfer;
     private final List<Models.ReceivedTransfer> transfers = new ArrayList<>();
 
@@ -415,8 +411,9 @@ public final class Engine {
         }
     }
 
-    /** Burst a few announcements and wait so the UI can refresh immediately. */
+    /** Burst a few announcements (+ HTTP subnet scan) so the UI can refresh immediately. */
     public void discover(final long timeoutMs) {
+        scanSubnet();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -452,11 +449,15 @@ public final class Engine {
                         String fp = o.optString("fingerprint", "");
                         if (fp.isEmpty() || fp.equals(fingerprint)) continue;
                         int port = o.optInt("port", Constants.PORT);
+                        String proto = o.optString("protocol", "https");
                         String ip = dp.getAddress().getHostAddress();
                         addDevice(fp, ip, port, o);
-                        maybeRegister(ip, port);
+                        // Spec 3.1: only reply when announce == true ("announcement" in v1).
+                        if (o.optBoolean("announce", false) || o.optBoolean("announcement", false)) {
+                            respondToAnnouncement(ip, port, proto, fp);
+                        }
                     } catch (Exception e) {
-                        Log.w(TAG, "bad announcement", e);
+                        Log.w(TAG, "bad announcement: " + e.getMessage());
                     }
                 } catch (java.net.SocketTimeoutException e) {
                     // expected; loop continues
@@ -470,7 +471,11 @@ public final class Engine {
         }
     }
 
-    private void maybeRegister(final String ip, final int port) {
+    /**
+     * Spec 3.1 response: POST our info to the announcer's /register (its reply carries its
+     * info too); if that fails, fall back to a multicast reply with announce=false.
+     */
+    private void respondToAnnouncement(final String ip, final int port, final String proto, final String announcedFp) {
         long now = System.currentTimeMillis();
         Long last = lastRegistered.get(ip);
         if (last != null && now - last < 2000) return;
@@ -478,12 +483,93 @@ public final class Engine {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                try {
-                    JSONObject info = buildDeviceInfo(false);
-                    postJson("https://" + ip + ":" + port + Constants.API_V2 + "/register", info);
-                } catch (Exception ignored) { }
+                Result r = postJson(baseUrl(proto, ip, port) + "/register", buildDeviceInfo(false),
+                        3000, 5000, true);
+                if (r.code == 200) {
+                    onRegisterResponse(ip, port, proto, r, announcedFp);
+                } else {
+                    sendAnnouncement(false);
+                }
             }
         }, "localsend-register").start();
+    }
+
+    /** Adds the peer described by a /register response (spec 3.1 / 3.2). */
+    private void onRegisterResponse(String ip, int port, String proto, Result r, String knownFp) {
+        JSONObject info;
+        try {
+            info = new JSONObject(r.body == null ? "" : r.body);
+        } catch (Exception e) {
+            info = new JSONObject();
+        }
+        String fp = knownFp;
+        if (fp == null || fp.isEmpty()) fp = info.optString("fingerprint", "");
+        if (fp.isEmpty() && r.certFingerprint != null) fp = r.certFingerprint;
+        if (fp.isEmpty() || fp.equals(fingerprint)) return;
+        if (r.certFingerprint != null && r.certFingerprint.equals(fingerprint)) return; // ourselves
+        try {
+            if (!info.has("port")) info.put("port", port);
+            if (!info.has("protocol")) info.put("protocol", proto);
+        } catch (JSONException ignored) { }
+        addDevice(fp, ip, port, info);
+    }
+
+    private volatile boolean scanning;
+
+    public boolean isScanning() {
+        return scanning;
+    }
+
+    /**
+     * Spec 3.2 "HTTP legacy mode": POST /register to every address of the local /24
+     * subnets. Finds peers on networks that drop multicast (common on guest Wi-Fi,
+     * some routers and hotspots).
+     */
+    public void scanSubnet() {
+        if (scanning || !running) return;
+        scanning = true;
+        postStatus();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Set<String> own = new HashSet<>();
+                    Set<String> targets = new java.util.LinkedHashSet<>();
+                    for (NetworkInterface nif : lanInterfaces()) {
+                        for (InetAddress a : Collections.list(nif.getInetAddresses())) {
+                            if (!(a instanceof Inet4Address)) continue;
+                            own.add(a.getHostAddress());
+                            byte[] b = a.getAddress();
+                            String prefix = (b[0] & 0xff) + "." + (b[1] & 0xff) + "." + (b[2] & 0xff) + ".";
+                            for (int i = 1; i < 255; i++) targets.add(prefix + i);
+                        }
+                    }
+                    targets.removeAll(own);
+                    if (targets.isEmpty()) return;
+                    final JSONObject info = buildDeviceInfo(false);
+                    java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(32);
+                    for (final String ip : targets) {
+                        ex.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!running) return;
+                                Result r = postJson(baseUrl("https", ip, Constants.PORT) + "/register",
+                                        info, 800, 3000, true);
+                                if (r.code == 200) onRegisterResponse(ip, Constants.PORT, "https", r, null);
+                            }
+                        });
+                    }
+                    ex.shutdown();
+                    ex.awaitTermination(90, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    Log.w(TAG, "subnet scan: " + e.getMessage());
+                } finally {
+                    scanning = false;
+                    postDevices();
+                    postStatus();
+                }
+            }
+        }, "localsend-scan").start();
     }
 
     private void addDevice(String fp, String ip, int port, JSONObject info) {
@@ -497,6 +583,10 @@ public final class Engine {
         d.version = info.optString("version", "1.0");
         d.protocol = info.optString("protocol", "https");
         d.lastSeen = System.currentTimeMillis();
+        for (Map.Entry<String, Models.DiscoveredDevice> e : devices.entrySet()) {
+            Models.DiscoveredDevice o = e.getValue();
+            if (!e.getKey().equals(fp) && ip.equals(o.ip) && port == o.port) devices.remove(e.getKey());
+        }
         devices.put(fp, d);
         postDevices();
     }
@@ -533,39 +623,17 @@ public final class Engine {
             OutputStream out = null;
             try {
                 out = socket.getOutputStream();
-                Request req = parseRequest(socket);
+                HttpIo.Request req = HttpIo.read(socket.getInputStream());
                 if (req == null) {
-                    sendText(out, 400, "Bad request");
+                    respondMessage(out, 400, "Bad request");
                     return;
                 }
-                String p = req.path.toLowerCase();
-                if ("GET".equals(req.method)) {
-                    if (p.equals("/api/localsend/v2/info") || p.equals("/api/localsend/v1/info")) {
-                        sendJson(out, 200, buildDeviceInfo(false));
-                    } else {
-                        sendText(out, 404, "Not found");
-                    }
-                } else if ("POST".equals(req.method)) {
-                    if (p.equals("/api/localsend/v2/register")) {
-                        handleRegister(socket, req);
-                        sendText(out, 200, "OK");
-                    } else if (p.equals("/api/localsend/v2/prepare-upload") || p.equals("/api/localsend/v1/send-request")) {
-                        handlePrepareUpload(socket, req, out, p.contains("v2"));
-                    } else if (p.equals("/api/localsend/v2/upload") || p.equals("/api/localsend/v1/send")) {
-                        handleUpload(socket, req, out);
-                    } else if (p.equals("/api/localsend/v2/cancel") || p.equals("/api/localsend/v1/cancel")) {
-                        handleCancel();
-                        sendText(out, 200, "");
-                    } else {
-                        sendText(out, 404, "Not found");
-                    }
-                } else {
-                    sendText(out, 405, "Method not allowed");
-                }
+                if (req.expectsContinue()) HttpIo.writeContinue(out);
+                route(req, out, socket.getInetAddress().getHostAddress());
             } catch (Exception e) {
-                Log.w(TAG, "handler error", e);
+                Log.w(TAG, "handler error: " + e);
                 if (out != null) {
-                    try { sendText(out, 500, "error"); } catch (Exception ignored) { }
+                    try { respondMessage(out, 500, "Unknown error by receiver"); } catch (Exception ignored) { }
                 }
             } finally {
                 try { socket.close(); } catch (Exception ignored) { }
@@ -573,263 +641,400 @@ public final class Engine {
         }
     }
 
-    private static final class Request {
-        String method;
-        String path;
-        final Map<String, String> query = new HashMap<>();
-        final Map<String, String> headers = new HashMap<>();
-        DataInputStream in;
-        int contentLength;
-    }
+    private void route(HttpIo.Request req, OutputStream out, String ip) throws Exception {
+        String p = req.path.toLowerCase(Locale.US);
+        while (p.length() > 1 && p.endsWith("/")) p = p.substring(0, p.length() - 1);
+        boolean post = "POST".equals(req.method);
+        boolean get = "GET".equals(req.method);
 
-    private Request parseRequest(SSLSocket socket) throws IOException {
-        DataInputStream dis = new DataInputStream(new BufferedInputStream(socket.getInputStream(), 64 * 1024));
-        ByteArrayOutputStream hb = new ByteArrayOutputStream();
-        int prev1 = 0, prev2 = 0, prev3 = 0, b;
-        boolean done = false;
-        while ((b = dis.read()) != -1) {
-            hb.write(b);
-            if (prev1 == '\r' && prev2 == '\n' && prev3 == '\r' && b == '\n') {
-                done = true;
-                break;
-            }
-            prev1 = prev2;
-            prev2 = prev3;
-            prev3 = b;
-            if (hb.size() > 16384) break;
-        }
-        if (!done) return null;
-
-        String headerStr = hb.toString("UTF-8");
-        String[] lines = headerStr.split("\r\n");
-        if (lines.length == 0) return null;
-        String[] parts = lines[0].split(" ");
-        if (parts.length < 2) return null;
-
-        Request req = new Request();
-        req.method = parts[0];
-        String full = parts[1];
-        int q = full.indexOf('?');
-        if (q >= 0) {
-            req.path = full.substring(0, q);
-            parseQuery(full.substring(q + 1), req.query);
+        if (p.equals("/api/localsend/v2/info") || p.equals("/api/localsend/v1/info")) {
+            if (!get && !post) { respondMessage(out, 405, "Method not allowed"); return; }
+            HttpIo.drain(req, 64 * 1024);
+            sendJson(out, 200, buildDeviceInfo(false));
+        } else if (p.equals("/api/localsend/v2/register") || p.equals("/api/localsend/v1/register")) {
+            if (!post) { respondMessage(out, 405, "Method not allowed"); return; }
+            handleRegister(req, out, ip);
+        } else if (p.equals("/api/localsend/v2/prepare-upload") || p.equals("/api/localsend/v1/send-request")) {
+            if (!post) { respondMessage(out, 405, "Method not allowed"); return; }
+            handlePrepareUpload(req, out, ip, p.contains("/v2/"));
+        } else if (p.equals("/api/localsend/v2/upload") || p.equals("/api/localsend/v1/send")) {
+            if (!post) { respondMessage(out, 405, "Method not allowed"); return; }
+            handleUpload(req, out, ip);
+        } else if (p.equals("/api/localsend/v2/cancel") || p.equals("/api/localsend/v1/cancel")) {
+            if (!post) { respondMessage(out, 405, "Method not allowed"); return; }
+            handleCancel(req, out, ip);
+        } else if (p.equals("/api/localsend/v2/prepare-download") || p.equals("/api/localsend/v2/download")) {
+            // We advertise download=false: the reverse-transfer API is not offered.
+            respondMessage(out, 403, "Rejected");
         } else {
-            req.path = full;
-        }
-        for (int i = 1; i < lines.length; i++) {
-            String ln = lines[i];
-            int c = ln.indexOf(':');
-            if (c > 0) req.headers.put(ln.substring(0, c).trim().toLowerCase(), ln.substring(c + 1).trim());
-        }
-        String cl = req.headers.get("content-length");
-        req.contentLength = cl != null ? Integer.parseInt(cl) : 0;
-        req.in = dis;
-        return req;
-    }
-
-    private static void parseQuery(String q, Map<String, String> map) {
-        if (q == null || q.isEmpty()) return;
-        for (String pair : q.split("&")) {
-            int eq = pair.indexOf('=');
-            try {
-                if (eq >= 0) {
-                    map.put(decode(pair.substring(0, eq)), decode(pair.substring(eq + 1)));
-                } else {
-                    map.put(decode(pair), "");
-                }
-            } catch (Exception ignored) { }
+            respondMessage(out, 404, "Not found");
         }
     }
 
-    private static String decode(String s) {
+    private static void respondMessage(OutputStream out, int code, String message) throws IOException {
+        JSONObject o = new JSONObject();
         try {
-            return URLDecoder.decode(s, "UTF-8");
-        } catch (Exception e) {
-            return s;
-        }
+            o.put("message", message);
+        } catch (JSONException ignored) { }
+        sendJson(out, code, o);
     }
 
     // ------------------------------------------------------------------
-    // Receive handlers
+    // Receive handlers (spec section 3 + 4)
     // ------------------------------------------------------------------
 
-    private void handleRegister(SSLSocket socket, Request req) throws IOException {
-        byte[] body = readBytes(req.in, req.contentLength);
-        String ip = socket.getInetAddress().getHostAddress();
+    /** Spec 3.1/3.2: remember the caller and answer with our own info as JSON. */
+    private void handleRegister(HttpIo.Request req, OutputStream out, String ip) throws IOException {
+        JSONObject o;
         try {
-            JSONObject o = new JSONObject(new String(body, UTF8));
-            String fp = o.optString("fingerprint", "");
-            if (fp.isEmpty() || fp.equals(fingerprint)) return;
-            int port = o.optInt("port", Constants.PORT);
-            addDevice(fp, ip, port, o);
+            o = new JSONObject(new String(HttpIo.readBody(req, 64 * 1024), UTF8));
         } catch (Exception e) {
-            Log.w(TAG, "register parse", e);
+            respondMessage(out, 400, "Invalid body");
+            return;
         }
+        String fp = o.optString("fingerprint", "");
+        if (!fp.isEmpty() && !fp.equals(fingerprint)) {
+            addDevice(fp, ip, o.optInt("port", Constants.PORT), o);
+        }
+        sendJson(out, 200, buildDeviceInfo(false));
     }
 
-    private void handlePrepareUpload(SSLSocket socket, Request req, OutputStream out, boolean isV2) throws IOException, JSONException {
-        byte[] body = readBytes(req.in, req.contentLength);
-        String senderIp = socket.getInetAddress().getHostAddress();
-        String senderName = "Unknown";
-        JSONObject files = new JSONObject();
-        try {
-            JSONObject o = new JSONObject(new String(body, UTF8));
-            JSONObject info = o.optJSONObject("info");
-            if (info != null) senderName = info.optString("alias", senderName);
-            files = o.optJSONObject("files");
-            if (files == null) files = new JSONObject();
-        } catch (Exception e) {
-            Log.w(TAG, "prepare parse", e);
-        }
+    /** A session whose sender went silent (crash, network loss) must not block us forever. */
+    private static final long SESSION_IDLE_MS = 60000;
+    private volatile long sessionLastActivity;
+    private int activeUploads;
+    private boolean sessionPendingDecision;
+    private final Set<String> finishedFiles = new HashSet<>();
 
-        synchronized (sessionLock) {
-            if (sessionId != null) {
-                sendText(out, 409, "Busy");
-                return;
-            }
+    /** Caller holds sessionLock. Returns a transfer to announce (or null). */
+    private Models.ReceivedTransfer expireStaleSessionLocked() {
+        if (sessionId != null && activeUploads == 0
+                && System.currentTimeMillis() - sessionLastActivity > SESSION_IDLE_MS) {
+            Log.w(TAG, "session " + sessionId + " expired (sender idle)");
+            return finishSessionLocked();
         }
+        return null;
+    }
 
-        Models.PendingRequest pr = new Models.PendingRequest();
-        pr.id = UUID.randomUUID().toString();
-        pr.senderName = senderName;
-        pr.senderIp = senderIp;
-        pr.files = files;
-
-        if (!autoAccept) {
-            pending.put(pr.id, pr);
-            postIncoming(pr);
-            try {
-                pr.latch.await(30, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            pending.remove(pr.id);
-            if (!pr.decided.get() || !pr.accepted) {
-                sendJson(out, 403, new JSONObject().put("message", "Declined"));
-                return;
-            }
-        } else {
-            pr.accepted = true;
-            pr.decided.set(true);
+    /** Caller holds sessionLock. Ends the session; keeps it in history if anything arrived. */
+    private Models.ReceivedTransfer finishSessionLocked() {
+        Models.ReceivedTransfer t = currentTransfer;
+        sessionId = null;
+        senderIp = null;
+        fileTokens = null;
+        fileMeta = null;
+        currentTransfer = null;
+        finishedFiles.clear();
+        activeUploads = 0;
+        if (t != null && !t.files.isEmpty()) {
+            transfers.add(0, t);
+            return t;
         }
+        return null;
+    }
 
-        String sid = UUID.randomUUID().toString();
-        Map<String, String> tokens = new HashMap<>();
-        Map<String, JSONObject> meta = new HashMap<>();
-        Iterator<String> it = files.keys();
-        while (it.hasNext()) {
-            String k = it.next();
-            tokens.put(k, UUID.randomUUID().toString());
-            meta.put(k, files.getJSONObject(k));
-        }
-
-        synchronized (sessionLock) {
-            sessionId = sid;
-            this.senderIp = senderIp;
-            fileTokens = tokens;
-            fileMeta = meta;
-            receivedCount = 0;
-            expectedCount = files.length();
-            currentTransfer = new Models.ReceivedTransfer();
-            currentTransfer.sessionId = sid;
-            currentTransfer.senderName = senderName;
-            currentTransfer.senderIp = senderIp;
-            currentTransfer.time = System.currentTimeMillis();
-            currentTransfer.fileCount = files.length();
-            long total = 0;
-            Iterator<String> it2 = meta.keySet().iterator();
-            while (it2.hasNext()) total += meta.get(it2.next()).optLong("size", 0);
-            currentTransfer.totalSize = total;
-        }
-
-        JSONObject resp = new JSONObject();
-        if (isV2) {
-            resp.put("sessionId", sid);
-            resp.put("files", new JSONObject(tokens));
-        } else {
-            Iterator<String> kt = tokens.keySet().iterator();
-            while (kt.hasNext()) {
-                String k = kt.next();
-                resp.put(k, tokens.get(k));
-            }
-        }
-        sendJson(out, 200, resp);
+    private void announceFinished(Models.ReceivedTransfer t) {
+        if (t != null) postTransferComplete(t);
         postStatus();
     }
 
-    private void handleUpload(SSLSocket socket, Request req, OutputStream out) throws IOException {
+    private void handlePrepareUpload(HttpIo.Request req, OutputStream out, String ip, boolean isV2)
+            throws IOException, JSONException {
+        JSONObject files;
+        JSONObject info;
+        try {
+            JSONObject o = new JSONObject(new String(HttpIo.readBody(req, 16 * 1024 * 1024), UTF8));
+            files = o.getJSONObject("files");
+            info = o.optJSONObject("info");
+            Iterator<String> it = files.keys();
+            while (it.hasNext()) {
+                JSONObject f = files.getJSONObject(it.next());
+                if (!f.has("fileName") || !f.has("size")) throw new JSONException("file without fileName/size");
+            }
+        } catch (Exception e) {
+            respondMessage(out, 400, "Invalid body");
+            return;
+        }
+        if (files.length() == 0) {
+            HttpIo.respond(out, 204, null, null); // Finished (no file transfer needed)
+            return;
+        }
+        String senderName = info != null ? info.optString("alias", "Unknown") : "Unknown";
+
+        Models.ReceivedTransfer expired;
+        synchronized (sessionLock) {
+            expired = expireStaleSessionLocked();
+            if (sessionId != null || sessionPendingDecision) {
+                respondMessage(out, 409, "Blocked by another session");
+                return;
+            }
+            sessionPendingDecision = true;
+        }
+        if (expired != null) announceFinished(expired);
+
+        try {
+            Models.PendingRequest pr = new Models.PendingRequest();
+            pr.id = UUID.randomUUID().toString();
+            pr.senderName = senderName;
+            pr.senderIp = ip;
+            pr.files = files;
+
+            if (!autoAccept) {
+                pending.put(pr.id, pr);
+                postIncoming(pr);
+                try {
+                    pr.latch.await(60, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                pending.remove(pr.id);
+                postStatus();
+                if (!pr.decided.get() || !pr.accepted) {
+                    respondMessage(out, 403, "Rejected");
+                    return;
+                }
+            }
+
+            String sid = UUID.randomUUID().toString();
+            Map<String, String> tokens = new HashMap<>();
+            Map<String, JSONObject> meta = new HashMap<>();
+            long total = 0;
+            Iterator<String> it = files.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                JSONObject m = files.getJSONObject(k);
+                tokens.put(k, UUID.randomUUID().toString());
+                meta.put(k, m);
+                total += m.optLong("size", 0);
+            }
+
+            synchronized (sessionLock) {
+                sessionId = sid;
+                senderIp = ip;
+                fileTokens = tokens;
+                fileMeta = meta;
+                finishedFiles.clear();
+                activeUploads = 0;
+                sessionLastActivity = System.currentTimeMillis();
+                currentTransfer = new Models.ReceivedTransfer();
+                currentTransfer.sessionId = sid;
+                currentTransfer.senderName = senderName;
+                currentTransfer.senderIp = ip;
+                currentTransfer.time = System.currentTimeMillis();
+                currentTransfer.fileCount = files.length();
+                currentTransfer.totalSize = total;
+            }
+
+            JSONObject resp = new JSONObject();
+            if (isV2) {
+                JSONObject t = new JSONObject();
+                for (Map.Entry<String, String> e : tokens.entrySet()) t.put(e.getKey(), e.getValue());
+                resp.put("sessionId", sid);
+                resp.put("files", t);
+            } else {
+                for (Map.Entry<String, String> e : tokens.entrySet()) resp.put(e.getKey(), e.getValue());
+            }
+            sendJson(out, 200, resp);
+            postStatus();
+        } finally {
+            synchronized (sessionLock) {
+                sessionPendingDecision = false;
+            }
+        }
+    }
+
+    private void handleUpload(HttpIo.Request req, OutputStream out, String ip) throws IOException {
         String sid = req.query.get("sessionId");
         String fid = req.query.get("fileId");
         String token = req.query.get("token");
-
-        JSONObject meta;
-        synchronized (sessionLock) {
-            if (sid == null || !sid.equals(sessionId)) {
-                sendText(out, 403, "Invalid session");
-                return;
-            }
-            String expected = fileTokens.get(fid);
-            if (expected == null || !expected.equals(token)) {
-                sendText(out, 403, "Invalid token");
-                return;
-            }
-            meta = fileMeta.get(fid);
-        }
-        if (meta == null) {
-            sendText(out, 400, "Unknown file");
+        // v2 sends sessionId+fileId+token; legacy v1 (/send) only fileId+token.
+        if (isEmpty(fid) || isEmpty(token) || (sid != null && sid.isEmpty())) {
+            respondMessage(out, 400, "Missing parameters");
             return;
         }
 
-        String fname = meta.optString("fileName", fid);
-        long size = meta.optLong("size", req.contentLength);
-        File dir = new File(saveDir, sessionId);
-        dir.mkdirs();
-        File dest = safeFile(dir, fname);
-
-        long copied;
-        FileOutputStream fos = new FileOutputStream(dest);
-        try {
-            copied = copy(req.in, fos, req.contentLength > 0 ? req.contentLength : size);
-        } finally {
-            try { fos.close(); } catch (Exception ignored) { }
-        }
-
-        Models.ReceivedFile rf = new Models.ReceivedFile();
-        rf.name = dest.getName();
-        rf.size = copied;
-        rf.file = dest;
-
-        boolean complete;
+        JSONObject meta;
+        String activeSid;
+        Models.ReceivedTransfer expired;
         synchronized (sessionLock) {
-            currentTransfer.files.add(rf);
-            receivedCount++;
-            complete = receivedCount >= expectedCount;
-            if (complete) {
-                transfers.add(0, currentTransfer);
+            expired = expireStaleSessionLocked();
+            if (sessionId == null) {
+                respondMessage(out, 403, "Invalid token or IP address");
+                if (expired != null) announceFinished(expired);
+                return;
+            }
+            if (sid != null && !sid.equals(sessionId)) {
+                respondMessage(out, 409, "Blocked by another session");
+                return;
+            }
+            if (!ip.equals(senderIp)) {
+                respondMessage(out, 403, "Invalid token or IP address");
+                return;
+            }
+            String expected = fileTokens.get(fid);
+            if (expected == null || !expected.equals(token) || finishedFiles.contains(fid)) {
+                respondMessage(out, 403, "Invalid token or IP address");
+                return;
+            }
+            meta = fileMeta.get(fid);
+            activeSid = sessionId;
+            activeUploads++;
+            sessionLastActivity = System.currentTimeMillis();
+        }
+
+        String fname = meta.optString("fileName", fid);
+        String sha = meta.isNull("sha256") ? null : meta.optString("sha256", null);
+        if (sha != null && sha.trim().isEmpty()) sha = null;
+
+        Dest dest = null;
+        long copied = 0;
+        int failCode = 0;
+        try {
+            dest = openDestination(fname);
+            MessageDigest md = sha != null ? MessageDigest.getInstance("SHA-256") : null;
+            byte[] buf = new byte[Constants.CHUNK];
+            int n;
+            try {
+                while ((n = req.body.read(buf)) != -1) {
+                    dest.out.write(buf, 0, n);
+                    if (md != null) md.update(buf, 0, n);
+                    copied += n;
+                    sessionLastActivity = System.currentTimeMillis();
+                }
+            } finally {
+                dest.out.close();
+            }
+            if (md != null && !toHex(md.digest()).equalsIgnoreCase(sha.trim())) {
+                Log.w(TAG, "sha256 mismatch for " + fname);
+                failCode = 422;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "upload of " + fname + " failed: " + e);
+            failCode = 500;
+        }
+
+        Models.ReceivedTransfer done = null;
+        Models.ReceivedTransfer tr = null;
+        Models.ReceivedFile rf = null;
+        synchronized (sessionLock) {
+            activeUploads = Math.max(0, activeUploads - 1);
+            sessionLastActivity = System.currentTimeMillis();
+            boolean stillActive = activeSid.equals(sessionId);
+            if (failCode == 0 && !stillActive) failCode = 409; // cancelled meanwhile
+            if (failCode == 0) {
+                rf = new Models.ReceivedFile();
+                rf.name = dest.file.getName();
+                rf.size = copied;
+                rf.file = dest.file;
+                tr = currentTransfer;
+                tr.files.add(rf);
+                finishedFiles.add(fid);
+                if (finishedFiles.size() >= fileTokens.size()) done = finishSessionLocked();
             }
         }
-        postFileReceived(currentTransfer, rf);
-        if (complete) {
-            postTransferComplete(currentTransfer);
-            synchronized (sessionLock) {
-                sessionId = null;
-                fileTokens = null;
-                fileMeta = null;
-                currentTransfer = null;
-            }
-            postStatus();
+        if (failCode != 0) {
+            if (dest != null) dest.file.delete();
+            respondMessage(out, failCode, failCode == 422 ? "Checksum mismatch (sha256)"
+                    : failCode == 409 ? "Blocked by another session" : "Unknown error by receiver");
+            return;
         }
-        sendText(out, 200, "OK");
+        scanMedia(dest.file);
+        HttpIo.respond(out, 200, null, null);
+        postFileReceived(tr, rf);
+        if (done != null) announceFinished(done);
     }
 
-    private void handleCancel() {
+    private void handleCancel(HttpIo.Request req, OutputStream out, String ip) throws IOException {
+        String sid = req.query.get("sessionId");
+        Models.ReceivedTransfer t = null;
+        boolean cancelled = false;
         synchronized (sessionLock) {
-            sessionId = null;
-            fileTokens = null;
-            fileMeta = null;
-            currentTransfer = null;
+            if (sessionId != null && (sid == null || sid.equals(sessionId))
+                    && (senderIp == null || senderIp.equals(ip))) {
+                t = finishSessionLocked();
+                cancelled = true;
+            }
         }
-        postStatus();
+        HttpIo.respond(out, 200, null, null);
+        if (cancelled) announceFinished(t);
+    }
+
+    private static boolean isEmpty(String s) {
+        return s == null || s.isEmpty();
+    }
+
+    // ------------------------------------------------------------------
+    // Storage
+    // ------------------------------------------------------------------
+
+    private static final class Dest {
+        final File file;
+        final OutputStream out;
+
+        Dest(File file, OutputStream out) {
+            this.file = file;
+            this.out = out;
+        }
+    }
+
+    /** App-private fallback when the public Download/LocalSend folder isn't writable. */
+    private File fallbackDir() {
+        File base = appContext.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
+        if (base == null) base = appContext.getFilesDir();
+        return new File(base, "LocalSend");
+    }
+
+    /**
+     * Opens a new file for {@code name} in the save folder, picking "name (n).ext" on
+     * collisions. Under scoped storage, files of other apps in Download/ can be
+     * invisible yet still block a name, so open failures move on to the next name, and
+     * finally to the app-private folder.
+     */
+    private Dest openDestination(String name) throws IOException {
+        String base = sanitize(name);
+        if (base.isEmpty()) base = "file";
+        String stem = base;
+        String ext = "";
+        int dot = base.lastIndexOf('.');
+        if (dot > 0) {
+            stem = base.substring(0, dot);
+            ext = base.substring(dot);
+        }
+        IOException last = null;
+        File primary = saveDir;
+        File fallback = fallbackDir();
+        File[] dirs = (primary == null || primary.equals(fallback))
+                ? new File[]{fallback} : new File[]{primary, fallback};
+        for (File dir : dirs) {
+            dir.mkdirs();
+            int failures = 0;
+            for (int i = 0; i < 1000 && failures < 5; i++) {
+                File f = new File(dir, i == 0 ? base : stem + " (" + i + ")" + ext);
+                if (f.exists()) continue;
+                try {
+                    return new Dest(f, new java.io.BufferedOutputStream(new FileOutputStream(f), Constants.CHUNK));
+                } catch (IOException e) {
+                    last = e;
+                    failures++;
+                }
+            }
+            Log.w(TAG, "cannot write to " + dir + (last != null ? ": " + last.getMessage() : ""));
+        }
+        throw last != null ? last : new IOException("no writable folder");
+    }
+
+    /** Makes received files show up in Downloads/Files apps and over USB (MTP). */
+    private void scanMedia(File f) {
+        try {
+            android.media.MediaScannerConnection.scanFile(appContext,
+                    new String[]{f.getAbsolutePath()}, null, null);
+        } catch (Exception ignored) { }
+    }
+
+    private static String toHex(byte[] d) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : d) sb.append(String.format("%02x", b));
+        return sb.toString();
     }
 
     public void acceptRequest(String id) {
@@ -858,6 +1063,9 @@ public final class Engine {
         new Thread(new Runnable() {
             @Override
             public void run() {
+                String base = baseUrl(target.protocol, target.ip, target.port);
+                String sessionId = null;
+                boolean finished = false;
                 try {
                     List<Models.FileSpec> specs = expand(items);
                     if (specs.isEmpty()) {
@@ -868,6 +1076,8 @@ public final class Engine {
 
                     JSONObject filesMeta = new JSONObject();
                     Map<String, Models.FileSpec> idToSpec = new HashMap<>();
+                    java.text.SimpleDateFormat iso = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+                    iso.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
                     for (Models.FileSpec fs : specs) {
                         String fid = UUID.randomUUID().toString();
                         JSONObject m = new JSONObject();
@@ -877,6 +1087,12 @@ public final class Engine {
                         m.put("fileType", fs.mime);
                         m.put("sha256", JSONObject.NULL);
                         m.put("preview", JSONObject.NULL);
+                        long mod = fs.file.lastModified();
+                        if (mod > 0) {
+                            JSONObject md = new JSONObject();
+                            md.put("modified", iso.format(new java.util.Date(mod)));
+                            m.put("metadata", md);
+                        }
                         filesMeta.put(fid, m);
                         idToSpec.put(fid, fs);
                     }
@@ -885,41 +1101,73 @@ public final class Engine {
                     body.put("info", buildDeviceInfo(false));
                     body.put("files", filesMeta);
 
-                    String url = "https://" + target.ip + ":" + target.port + Constants.API_V2 + "/prepare-upload";
-                    Result resp = postJson(url, body);
-                    if (resp.code == 403) {
-                        if (cb != null) cb.onError("Transfer declined by receiver.");
-                        return;
-                    }
-                    if (resp.code == 409) {
-                        if (cb != null) cb.onError("Receiver is busy with another transfer.");
-                        return;
-                    }
-                    if (resp.code != 200) {
-                        if (cb != null) cb.onError("prepare-upload failed (HTTP " + resp.code + ")");
-                        return;
+                    // The receiver may show an accept dialog: allow plenty of time.
+                    Result resp = postJson(base + "/prepare-upload", body,
+                            Constants.CONNECT_TIMEOUT_MS, 120000, false);
+                    switch (resp.code) {
+                        case 200:
+                            break;
+                        case 204:
+                            finished = true;
+                            if (cb != null) cb.onDone(specs.size(), specs.size());
+                            return;
+                        case 401:
+                            if (cb != null) cb.onError("Receiver requires a PIN (not supported yet).");
+                            return;
+                        case 403:
+                            if (cb != null) cb.onError("Transfer declined by receiver.");
+                            return;
+                        case 409:
+                            if (cb != null) cb.onError("Receiver is busy with another transfer.");
+                            return;
+                        case 429:
+                            if (cb != null) cb.onError("Receiver: too many requests, try again later.");
+                            return;
+                        case -1:
+                            if (cb != null) cb.onError("Cannot reach " + target.alias + ": " + resp.body);
+                            return;
+                        default:
+                            if (cb != null) cb.onError("prepare-upload failed (HTTP " + resp.code + ")");
+                            return;
                     }
 
                     JSONObject rj = new JSONObject(resp.body);
-                    String sessionId = rj.getString("sessionId");
-                    JSONObject tokens = rj.getJSONObject("files");
+                    sessionId = rj.getString("sessionId");
+                    JSONObject tokens = rj.optJSONObject("files");
+                    if (tokens == null) tokens = new JSONObject();
 
+                    // Receiver may accept only some files (partial accept).
+                    int accepted = tokens.length();
                     int sent = 0;
                     Iterator<String> it = tokens.keys();
                     while (it.hasNext()) {
                         String fid = it.next();
-                        String token = tokens.optString(fid, null);
-                        if (token == null || token.equals("null") || token.isEmpty()) continue;
+                        String token = tokens.isNull(fid) ? null : tokens.optString(fid, null);
+                        if (token == null || token.isEmpty()) continue;
                         Models.FileSpec fs = idToSpec.get(fid);
                         if (fs == null) continue;
-                        int st = uploadFile(target, sessionId, fid, token, fs);
-                        if (st == 200) sent++;
-                        if (cb != null) cb.onProgress(sent, specs.size());
+                        int st = uploadFile(base, sessionId, fid, token, fs);
+                        if (st == 200 || st == 204) {
+                            sent++;
+                        } else if (st == 403 || st == 409) {
+                            if (cb != null) cb.onError("Receiver aborted the transfer (HTTP " + st + ").");
+                            return;
+                        }
+                        if (cb != null) cb.onProgress(sent, accepted);
                     }
-                    if (cb != null) cb.onDone(sent, specs.size());
+                    finished = sent == accepted;
+                    if (cb != null) cb.onDone(sent, accepted);
                 } catch (Exception e) {
                     Log.w(TAG, "send failed", e);
                     if (cb != null) cb.onError(e.getMessage());
+                } finally {
+                    // Spec 4.3: tell the receiver to drop an unfinished session.
+                    if (sessionId != null && !finished) {
+                        try {
+                            postJson(base + "/cancel?sessionId=" + URLEncoder.encode(sessionId, "UTF-8"),
+                                    null, Constants.CONNECT_TIMEOUT_MS, 5000, true);
+                        } catch (Exception ignored) { }
+                    }
                 }
             }
         }, "localsend-send").start();
@@ -949,17 +1197,17 @@ public final class Engine {
         return out;
     }
 
-    private int uploadFile(Models.DiscoveredDevice target, String sessionId, String fileId, String token, Models.FileSpec fs) {
+    private int uploadFile(String base, String sessionId, String fileId, String token, Models.FileSpec fs) {
+        HttpURLConnection con = null;
         try {
-            String url = "https://" + target.ip + ":" + target.port + Constants.API_V2 + "/upload"
-                    + "?sessionId=" + sessionId + "&fileId=" + URLEncoder.encode(fileId, "UTF-8")
+            String url = base + "/upload"
+                    + "?sessionId=" + URLEncoder.encode(sessionId, "UTF-8")
+                    + "&fileId=" + URLEncoder.encode(fileId, "UTF-8")
                     + "&token=" + URLEncoder.encode(token, "UTF-8");
-            HttpsURLConnection con = (HttpsURLConnection) new URL(url).openConnection();
-            con.setSSLSocketFactory(tls.getClientSocketFactory());
-            con.setHostnameVerifier(DO_NOT_VERIFY);
+            con = open(url);
             con.setRequestMethod("POST");
             con.setConnectTimeout(Constants.CONNECT_TIMEOUT_MS);
-            con.setReadTimeout(0);
+            con.setReadTimeout(120000);
             con.setRequestProperty("Content-Type", fs.mime);
             setFixedLength(con, fs.size);
             con.setDoOutput(true);
@@ -968,16 +1216,18 @@ public final class Engine {
                 OutputStream os = con.getOutputStream();
                 copy(fis, os, fs.size);
                 os.flush();
+                os.close();
             } finally {
                 try { fis.close(); } catch (Exception ignored) { }
             }
             int code = con.getResponseCode();
-            try { con.getInputStream().close(); } catch (Exception ignored) { }
-            try { if (con.getErrorStream() != null) con.getErrorStream().close(); } catch (Exception ignored) { }
+            readAll(code < 400 ? con.getInputStream() : con.getErrorStream());
             return code;
         } catch (Exception e) {
-            Log.w(TAG, "upload failed", e);
+            Log.w(TAG, "upload failed: " + e);
             return -1;
+        } finally {
+            if (con != null) con.disconnect();
         }
     }
 
@@ -988,18 +1238,34 @@ public final class Engine {
         }
     };
 
-    private Result postJson(String url, JSONObject json) {
+    /** Base API URL for a peer; honours peers running with encryption off ("http"). */
+    private static String baseUrl(String protocol, String ip, int port) {
+        String scheme = "http".equalsIgnoreCase(protocol) ? "http" : "https";
+        return scheme + "://" + ip + ":" + port + Constants.API_V2;
+    }
+
+    private HttpURLConnection open(String url) throws IOException {
+        HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+        if (con instanceof HttpsURLConnection) {
+            HttpsURLConnection s = (HttpsURLConnection) con;
+            s.setSSLSocketFactory(tls.getClientSocketFactory());
+            s.setHostnameVerifier(DO_NOT_VERIFY);
+        }
+        con.setUseCaches(false);
+        return con;
+    }
+
+    /** POSTs JSON (or an empty body when {@code json} is null). */
+    private Result postJson(String url, JSONObject json, int connectTimeout, int readTimeout, boolean quiet) {
         Result r = new Result();
-        HttpsURLConnection con = null;
+        HttpURLConnection con = null;
         try {
-            con = (HttpsURLConnection) new URL(url).openConnection();
-            con.setSSLSocketFactory(tls.getClientSocketFactory());
-            con.setHostnameVerifier(DO_NOT_VERIFY);
+            con = open(url);
             con.setRequestMethod("POST");
-            con.setConnectTimeout(Constants.CONNECT_TIMEOUT_MS);
-            con.setReadTimeout(Constants.READ_TIMEOUT_MS);
-            con.setRequestProperty("Content-Type", "application/json");
-            byte[] data = json.toString().getBytes(UTF8);
+            con.setConnectTimeout(connectTimeout);
+            con.setReadTimeout(readTimeout);
+            byte[] data = json == null ? new byte[0] : json.toString().getBytes(UTF8);
+            if (json != null) con.setRequestProperty("Content-Type", "application/json");
             setFixedLength(con, data.length);
             con.setDoOutput(true);
             OutputStream os = con.getOutputStream();
@@ -1007,10 +1273,19 @@ public final class Engine {
             os.flush();
             os.close();
             r.code = con.getResponseCode();
+            // HTTPS: the peer's real fingerprint is the SHA-256 of its certificate (spec 2).
+            if (con instanceof HttpsURLConnection) {
+                try {
+                    java.security.cert.Certificate[] certs = ((HttpsURLConnection) con).getServerCertificates();
+                    if (certs != null && certs.length > 0) {
+                        r.certFingerprint = toHex(MessageDigest.getInstance("SHA-256").digest(certs[0].getEncoded()));
+                    }
+                } catch (Exception ignored) { }
+            }
             InputStream is = (r.code >= 200 && r.code < 300) ? con.getInputStream() : con.getErrorStream();
             r.body = readAll(is);
         } catch (Exception e) {
-            Log.w(TAG, "postJson failed: " + url, e);
+            if (!quiet) Log.w(TAG, "POST " + url + " failed: " + e);
             r.code = -1;
             r.body = e.getMessage();
         } finally {
@@ -1022,9 +1297,10 @@ public final class Engine {
     private static class Result {
         int code;
         String body;
+        String certFingerprint;
     }
 
-    private static void setFixedLength(HttpsURLConnection con, long size) throws IOException {
+    private static void setFixedLength(HttpURLConnection con, long size) throws IOException {
         if (Build.VERSION.SDK_INT >= 19) {
             con.setFixedLengthStreamingMode(size);
         } else {
@@ -1052,21 +1328,6 @@ public final class Engine {
             Log.w(TAG, "device info", e);
         }
         return info;
-    }
-
-    private static byte[] readBytes(DataInputStream in, int length) throws IOException {
-        if (length <= 0) return new byte[0];
-        byte[] out = new byte[length];
-        int off = 0;
-        while (off < length) {
-            int n = in.read(out, off, length - off);
-            if (n < 0) break;
-            off += n;
-        }
-        if (off == length) return out;
-        byte[] trimmed = new byte[off];
-        System.arraycopy(out, 0, trimmed, 0, off);
-        return trimmed;
     }
 
     private static String readAll(InputStream is) {
@@ -1100,26 +1361,6 @@ public final class Engine {
         return total;
     }
 
-    private static File safeFile(File dir, String name) {
-        String base = sanitize(name);
-        if (base.isEmpty()) base = "file";
-        File f = new File(dir, base);
-        if (!f.exists()) return f;
-        String n = base;
-        String ext = "";
-        int dot = base.lastIndexOf('.');
-        if (dot > 0) {
-            n = base.substring(0, dot);
-            ext = base.substring(dot);
-        }
-        int i = 1;
-        while (f.exists()) {
-            f = new File(dir, n + " (" + i + ")" + ext);
-            i++;
-        }
-        return f;
-    }
-
     private static String sanitize(String s) {
         if (s == null) return "";
         StringBuilder sb = new StringBuilder();
@@ -1131,7 +1372,7 @@ public final class Engine {
     }
 
     private static String guessMime(String name) {
-        String mime = URLConnection.guessContentTypeFromName(name);
+        String mime = java.net.URLConnection.guessContentTypeFromName(name);
         if (mime == null) mime = "application/octet-stream";
         return mime;
     }
@@ -1140,41 +1381,8 @@ public final class Engine {
     // HTTP response writers
     // ------------------------------------------------------------------
 
-    private static void sendText(OutputStream out, int code, String text) throws IOException {
-        byte[] b = (text != null ? text : "").getBytes(UTF8);
-        StringBuilder h = new StringBuilder();
-        h.append("HTTP/1.1 ").append(code).append(' ').append(statusText(code)).append("\r\n");
-        h.append("Content-Type: text/plain\r\n");
-        h.append("Content-Length: ").append(b.length).append("\r\n");
-        h.append("Connection: close\r\n\r\n");
-        out.write(h.toString().getBytes(UTF8));
-        out.write(b);
-        out.flush();
-    }
-
     private static void sendJson(OutputStream out, int code, JSONObject obj) throws IOException {
-        byte[] b = obj.toString().getBytes(UTF8);
-        StringBuilder h = new StringBuilder();
-        h.append("HTTP/1.1 ").append(code).append(' ').append(statusText(code)).append("\r\n");
-        h.append("Content-Type: application/json\r\n");
-        h.append("Content-Length: ").append(b.length).append("\r\n");
-        h.append("Connection: close\r\n\r\n");
-        out.write(h.toString().getBytes(UTF8));
-        out.write(b);
-        out.flush();
-    }
-
-    private static String statusText(int code) {
-        switch (code) {
-            case 200: return "OK";
-            case 400: return "Bad Request";
-            case 403: return "Forbidden";
-            case 404: return "Not Found";
-            case 405: return "Method Not Allowed";
-            case 409: return "Conflict";
-            case 500: return "Internal Server Error";
-            default: return "Status";
-        }
+        HttpIo.respond(out, code, "application/json", obj.toString().getBytes(UTF8));
     }
 
     // ------------------------------------------------------------------

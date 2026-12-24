@@ -8,7 +8,7 @@ public final class Constants {
     public static final int PORT = 53317;
 
     /** We speak the LocalSend v2 protocol. */
-    public static final String PROTOCOL_VERSION = "2.0";
+    public static final String PROTOCOL_VERSION = "2.1";
 
     /** Alias/password of the in-memory keystore holding the per-device TLS identity. */
     public static final String KEYSTORE_PASSWORD = "localsend";
