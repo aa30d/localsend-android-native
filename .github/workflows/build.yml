@@ -130,3 +130,37 @@ jobs:
           name: localsend-native-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  emulator-smoke:
+    # Installs the built APK on an Android 4.3 (API 18) emulator and runs the on-device TLS
+    # self-test (bundled BouncyCastle stack, real receive server) plus a crash check.
+    name: Smoke test on Android 4.3 emulator
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: localsend-native-apk
+          path: apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run on API 18 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 18
+          arch: x86
+          target: default
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          script: bash .github/scripts/emulator-smoke.sh

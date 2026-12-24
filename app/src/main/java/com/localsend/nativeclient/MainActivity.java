@@ -29,9 +29,7 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -54,14 +52,17 @@ public final class MainActivity extends Activity
 
     // send
     private ListView outboxList, deviceList;
-    private TextView sendStatus, outboxLabel;
+    private TextView sendStatus, outboxLabel, sendSpeed;
+    private android.widget.ProgressBar sendProgress;
+    private boolean sendBusy;
     private final List<Models.OutboxItem> outbox = new ArrayList<>();
     private OutboxAdapter outboxAdapter;
 
     // receive
     private CheckBox autoAccept;
     private ListView transferList;
-    private TextView receiveStatus;
+    private TextView receiveStatus, receiveSpeed;
+    private android.widget.ProgressBar receiveProgress;
     private final List<Object> transferItems = new ArrayList<>();
     private final List<Models.PendingRequest> pendingList = new ArrayList<>();
     private TransferAdapter transferAdapter;
@@ -113,11 +114,113 @@ public final class MainActivity extends Activity
         appAdapter = new AppAdapter();
         appsGrid.setAdapter(appAdapter);
         updateGridColumns();
+        // Recompute once the real width is known, and on every later width change
+        // (rotation, split screen, freeform windows).
+        appsGrid.getViewTreeObserver().addOnGlobalLayoutListener(
+                new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                    @Override
+                    public void onGlobalLayout() {
+                        if (appsGrid.getWidth() > 0 && appsGrid.getWidth() != gridWidthPx) {
+                            updateGridColumns();
+                        }
+                    }
+                });
 
         loadApps();
 
+        makeCopyable(sendStatus);
+        makeCopyable(receiveStatus);
+        makeCopyable(textStatus);
+
         showTab(0);
         requestStorageIfNeeded();
+        handleShareIntent(getIntent());
+        if (getIntent() != null && getIntent().getBooleanExtra("selftest_tls", false)) {
+            SelfTest.runAsync(getApplicationContext());
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleShareIntent(intent);
+    }
+
+    /** Files shared into this app from other apps (ACTION_SEND / SEND_MULTIPLE). */
+    private void handleShareIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        int added = 0;
+        if (Intent.ACTION_SEND.equals(action)) {
+            Object o = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (o instanceof Uri && addUri((Uri) o)) added++;
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<android.os.Parcelable> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) {
+                for (android.os.Parcelable o : list) {
+                    if (o instanceof Uri && addUri((Uri) o)) added++;
+                }
+            }
+        } else {
+            return;
+        }
+        intent.setAction(null); // don't re-add on rotation
+        refreshOutbox();
+        showTab(0);
+        if (added > 0) Toast.makeText(this, getString(R.string.added_n_files, added), Toast.LENGTH_SHORT).show();
+    }
+
+    // ------------------------------------------------------------------
+    // Copyable errors
+    // ------------------------------------------------------------------
+
+    /** Long-press copies the text; tap shows it in a dialog with a Copy button. */
+    private void makeCopyable(final TextView tv) {
+        if (tv == null) return;
+        tv.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                CharSequence t = tv.getText();
+                if (t == null || t.length() == 0) return false;
+                copyToClipboard(t.toString());
+                return true;
+            }
+        });
+        tv.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                CharSequence t = tv.getText();
+                if (t != null && t.length() > 0) showTextDialog(null, t.toString());
+            }
+        });
+    }
+
+    private void copyToClipboard(String text) {
+        android.content.ClipboardManager cm =
+                (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("LocalSend", text));
+            Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** A dialog whose text can be selected and copied (for error messages). */
+    void showTextDialog(String title, final String message) {
+        if (isFinishing()) return;
+        TextView tv = new TextView(this);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        tv.setPadding(pad, pad, pad, pad);
+        tv.setText(message);
+        tv.setTextIsSelectable(true);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(tv);
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
+                .setView(sv)
+                .setPositiveButton(R.string.btn_copy, (d, w) -> copyToClipboard(message))
+                .setNegativeButton(R.string.btn_close, null);
+        if (title != null) b.setTitle(title);
+        b.show();
     }
 
     private static final int REQ_STORAGE = 2;
@@ -176,12 +279,30 @@ public final class MainActivity extends Activity
         updateGridColumns();
     }
 
-    /** At least 4 columns; more on wide screens (~1 column per 90dp of width). */
+    private int gridWidthPx = -1;
+    private int appIconPx;
+
+    /**
+     * At least 4 columns, more on wide screens (~1 per 100dp). The column width is computed
+     * from the grid's real width so the cells always span the full row (no gap at the edges
+     * on tablets), and icons grow with the cells.
+     */
     private void updateGridColumns() {
         if (appsGrid == null) return;
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        int widthDp = (int) (dm.widthPixels / dm.density);
-        appsGrid.setNumColumns(Math.max(4, widthDp / 90));
+        float d = getResources().getDisplayMetrics().density;
+        int width = appsGrid.getWidth() - appsGrid.getPaddingLeft() - appsGrid.getPaddingRight();
+        if (width <= 0) width = getResources().getDisplayMetrics().widthPixels;
+        gridWidthPx = appsGrid.getWidth();
+        int cols = Math.max(4, (int) (width / d / 100));
+        int spacing = Math.round(4 * d);
+        int colWidth = Math.max(1, (width - spacing * (cols - 1)) / cols);
+        appsGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        appsGrid.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        appsGrid.setHorizontalSpacing(spacing);
+        appsGrid.setColumnWidth(colWidth);
+        appsGrid.setNumColumns(cols);
+        appIconPx = (int) Math.max(48 * d, Math.min(72 * d, colWidth * 0.55f));
+        if (appAdapter != null) appAdapter.notifyDataSetChanged();
     }
 
     private void bindEngine() {
@@ -222,6 +343,10 @@ public final class MainActivity extends Activity
         outboxList = findViewById(R.id.outbox_list);
         deviceList = findViewById(R.id.device_list);
         sendStatus = findViewById(R.id.send_status);
+        sendSpeed = findViewById(R.id.send_speed);
+        sendProgress = findViewById(R.id.send_progress);
+        receiveSpeed = findViewById(R.id.receive_speed);
+        receiveProgress = findViewById(R.id.receive_progress);
         outboxLabel = findViewById(R.id.outbox_label);
 
         autoAccept = findViewById(R.id.auto_accept);
@@ -291,34 +416,75 @@ public final class MainActivity extends Activity
         }
         List<Models.DiscoveredDevice> devs = engine.getDevices();
         if (position < 0 || position >= devs.size()) return;
-        Models.DiscoveredDevice target = devs.get(position);
+        final Models.DiscoveredDevice target = devs.get(position);
+        if (sendBusy) {
+            Toast.makeText(this, getString(R.string.sending_to, target.alias), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        sendBusy = true;
         sendStatus.setText(getString(R.string.sending_to, target.alias));
-        final int total = outbox.size();
+        sendProgress.setVisibility(View.VISIBLE);
+        sendProgress.setIndeterminate(true);
+        sendSpeed.setVisibility(View.GONE);
+        final long started = android.os.SystemClock.elapsedRealtime();
+        final Models.Progress[] last = new Models.Progress[1];
         engine.sendFiles(target, new ArrayList<>(outbox), new Engine.SendCallback() {
             @Override
             public void onStart() { }
 
             @Override
-            public void onError(String msg) {
+            public void onError(final String msg) {
                 runOnUiThread(() -> {
-                    sendStatus.setText("Error: " + msg);
-                    Toast.makeText(MainActivity.this, R.string.toast_failed, Toast.LENGTH_SHORT).show();
+                    sendBusy = false;
+                    sendProgress.setVisibility(View.GONE);
+                    sendSpeed.setVisibility(View.GONE);
+                    String text = "Error: " + msg;
+                    sendStatus.setText(text);
+                    showTextDialog(getString(R.string.toast_failed), text);
                 });
             }
 
             @Override
-            public void onProgress(int done, int totalFiles) {
-                runOnUiThread(() -> sendStatus.setText("Progress: " + done + "/" + totalFiles));
+            public void onProgress(int done, int totalFiles) { }
+
+            @Override
+            public void onBytes(final Models.Progress p) {
+                last[0] = p;
+                runOnUiThread(() -> {
+                    if (!sendBusy) return;
+                    sendProgress.setIndeterminate(false);
+                    sendProgress.setProgress(RateMeter.percent(p));
+                    sendStatus.setText(getString(R.string.sending_file, target.alias,
+                            p.currentFile != null ? p.currentFile : "…"));
+                    sendSpeed.setVisibility(View.VISIBLE);
+                    sendSpeed.setText(RateMeter.describe(p));
+                });
             }
 
             @Override
-            public void onDone(int sent, int totalFiles) {
+            public void onDone(final int sent, final int totalFiles) {
                 runOnUiThread(() -> {
-                    sendStatus.setText(getString(R.string.sent_summary, sent, totalFiles));
+                    sendBusy = false;
+                    long ms = Math.max(1, android.os.SystemClock.elapsedRealtime() - started);
+                    Models.Progress p = last[0];
+                    long bytes = p != null ? p.bytesDone : 0;
+                    sendProgress.setIndeterminate(false);
+                    sendProgress.setProgress(1000);
+                    sendSpeed.setVisibility(View.GONE);
+                    sendStatus.setText(getString(R.string.sent_detail, sent, totalFiles,
+                            RateMeter.formatBytes(bytes), formatDuration(ms),
+                            RateMeter.formatBytes(bytes * 1000L / ms)));
                     Toast.makeText(MainActivity.this, R.string.toast_sent, Toast.LENGTH_SHORT).show();
                 });
             }
         });
+    }
+
+    private static String formatDuration(long ms) {
+        long s = ms / 1000;
+        if (s < 1) return ms + " ms";
+        if (s < 60) return String.format(java.util.Locale.US, "%.1f s", ms / 1000f);
+        return (s / 60) + "m " + (s % 60) + "s";
     }
 
     private void pickFiles() {
@@ -347,41 +513,63 @@ public final class MainActivity extends Activity
         }
     }
 
-    private void addUri(Uri uri) {
-        File f = copyUriToCache(uri);
-        if (f != null) {
-            outbox.add(new Models.OutboxItem(Models.OutboxItem.TYPE_FILE, f.getAbsolutePath(), null, f.getName()));
-        } else {
-            Toast.makeText(this, "Could not read file", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private File copyUriToCache(Uri uri) {
+    /**
+     * Adds a picked/shared file. The content is streamed straight from the provider when
+     * sending (no copy into the cache), so huge videos work and nothing is duplicated.
+     */
+    private boolean addUri(Uri uri) {
+        if (uri == null) return false;
+        String name = null;
+        long size = -1;
+        String err = null;
         try {
-            String name = null;
-            Cursor c = getContentResolver().query(uri, null, null, null, null);
-            if (c != null) {
-                int i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (i >= 0) name = c.getString(i);
-                c.close();
+            if (Build.VERSION.SDK_INT >= 19) {
+                // Keep access across restarts where the provider allows it (documents UI).
+                try {
+                    getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) { }
             }
-            if (name == null) name = uri.getLastPathSegment();
-            if (name == null) name = "file";
-
-            File dir = new File(getCacheDir(), "localsend_pick");
-            dir.mkdirs();
-            File out = new File(dir, name);
+            if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getPath() != null) {
+                File f = new File(uri.getPath());
+                name = f.getName();
+                if (f.isFile()) size = f.length();
+            } else {
+                Cursor c = null;
+                try {
+                    c = getContentResolver().query(uri, null, null, null, null);
+                    if (c != null && c.moveToFirst()) {
+                        int ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                        if (ni >= 0 && !c.isNull(ni)) name = c.getString(ni);
+                        int si = c.getColumnIndex(OpenableColumns.SIZE);
+                        if (si >= 0 && !c.isNull(si)) size = c.getLong(si);
+                    }
+                } catch (Exception e) {
+                    // Some providers don't support query(); fall back to the URI itself.
+                } finally {
+                    if (c != null) c.close();
+                }
+            }
+            if (name == null || name.trim().isEmpty()) name = uri.getLastPathSegment();
+            if (name == null || name.trim().isEmpty()) name = "file";
+            name = name.replace('/', '_').replace('\\', '_');
+            // Probe now so the user sees a real error immediately instead of at send time.
             InputStream is = getContentResolver().openInputStream(uri);
-            OutputStream os = new FileOutputStream(out);
-            byte[] buf = new byte[32 * 1024];
-            int n;
-            while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+            if (is == null) throw new java.io.IOException("Provider returned no data stream");
             is.close();
-            os.close();
-            return out;
         } catch (Exception e) {
-            return null;
+            err = Engine.describeError(e);
         }
+        if (err != null) {
+            showTextDialog(getString(R.string.error_title), getString(R.string.read_failed,
+                    name != null ? name : String.valueOf(uri), err) + "\n\nURI: " + uri);
+            return false;
+        }
+        String mime = null;
+        try {
+            mime = getContentResolver().getType(uri);
+        } catch (Exception ignored) { }
+        outbox.add(Models.OutboxItem.forUri(uri.toString(), name, size, mime));
+        return true;
     }
 
     private void refreshOutbox() {
@@ -626,6 +814,22 @@ public final class MainActivity extends Activity
     }
 
     @Override
+    public void onReceiveProgress(final Models.Progress p) {
+        // Already dispatched on the main thread by the engine.
+        if (p == null) {
+            receiveProgress.setVisibility(View.GONE);
+            receiveSpeed.setVisibility(View.GONE);
+            return;
+        }
+        receiveProgress.setVisibility(View.VISIBLE);
+        receiveProgress.setProgress(RateMeter.percent(p));
+        receiveStatus.setText(getString(R.string.receiving_from, p.peer,
+                p.currentFile != null ? p.currentFile : "…"));
+        receiveSpeed.setVisibility(View.VISIBLE);
+        receiveSpeed.setText(RateMeter.describe(p));
+    }
+
+    @Override
     public void onFileReceived(Models.ReceivedTransfer t, Models.ReceivedFile f) {
         runOnUiThread(new Runnable() {
             @Override
@@ -679,10 +883,12 @@ public final class MainActivity extends Activity
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        Toast.makeText(MainActivity.this,
-                                success ? getString(R.string.toast_install_ok)
-                                        : getString(R.string.toast_install_fail),
-                                Toast.LENGTH_LONG).show();
+                        if (success) {
+                            Toast.makeText(MainActivity.this, R.string.toast_install_ok, Toast.LENGTH_LONG).show();
+                        } else {
+                            showTextDialog(getString(R.string.toast_install_fail),
+                                    message != null ? message : getString(R.string.toast_install_fail));
+                        }
                     }
                 });
             }
@@ -782,7 +988,22 @@ public final class MainActivity extends Activity
             }
             final Models.AppEntry e = apps.get(position);
             boolean sel = selectedPackages.contains(e.packageName);
-            ((ImageView) convertView.findViewById(R.id.app_icon)).setImageDrawable(e.icon);
+            ImageView icon = convertView.findViewById(R.id.app_icon);
+            icon.setImageDrawable(e.icon);
+            if (appIconPx > 0) {
+                ViewGroup.LayoutParams lp = icon.getLayoutParams();
+                if (lp.width != appIconPx) {
+                    lp.width = appIconPx;
+                    lp.height = appIconPx;
+                    icon.setLayoutParams(lp);
+                    View frame = (View) icon.getParent();
+                    ViewGroup.LayoutParams flp = frame.getLayoutParams();
+                    int extra = Math.round(10 * getResources().getDisplayMetrics().density);
+                    flp.width = appIconPx + extra;
+                    flp.height = appIconPx + extra;
+                    frame.setLayoutParams(flp);
+                }
+            }
             ((TextView) convertView.findViewById(R.id.app_label)).setText(e.label);
             ((TextView) convertView.findViewById(R.id.app_size)).setText(formatSize(e.size));
             convertView.findViewById(R.id.app_badge).setVisibility(e.split ? View.VISIBLE : View.GONE);

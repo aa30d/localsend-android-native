@@ -142,6 +142,21 @@
             android:layout_height="wrap_content"
             android:textSize="12sp"
             android:textColor="#1a73e8" />
+        <ProgressBar
+            android:id="@+id/send_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="1000"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/send_speed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#FF444444"
+            android:textSize="12sp"
+            android:visibility="gone" />
     </LinearLayout>
 
     <!-- Receive page -->
@@ -173,6 +188,21 @@
             android:layout_height="wrap_content"
             android:textSize="12sp"
             android:textColor="#1a73e8" />
+        <ProgressBar
+            android:id="@+id/receive_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="1000"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/receive_speed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#FF444444"
+            android:textSize="12sp"
+            android:visibility="gone" />
 
         <ListView
             android:id="@+id/transfer_list"

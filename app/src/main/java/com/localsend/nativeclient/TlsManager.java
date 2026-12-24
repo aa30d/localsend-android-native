@@ -94,6 +94,15 @@ public final class TlsManager {
         return fingerprint;
     }
 
+    /** Extra advice appended to TLS errors shown to the user. */
+    public static String tlsHint() {
+        String stack = Engine.USE_LEGACY_TLS
+                ? "bundled BouncyCastle TLS (Android " + android.os.Build.VERSION.RELEASE + ")"
+                : "system TLS (Android " + android.os.Build.VERSION.RELEASE + ")";
+        return "TLS stack: " + stack + ". If this keeps failing, try turning off "
+                + "\"Encryption\" in the other device's LocalSend settings.";
+    }
+
     /** Enable every TLS version the runtime supports on a freshly created socket. */
     public static void enableAllProtocols(SSLSocket socket) {
         try {
