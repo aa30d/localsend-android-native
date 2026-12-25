@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Official LocalSend scheme: ColorScheme.fromSeed(Colors.teal). Same values as Palette. -->
+    <color name="teal_light">#FF006A60</color>
+    <color name="teal_dark">#FF82D5C8</color>
+    <color name="bg_light">#FFF4FBF8</color>
+    <color name="bg_dark">#FF0E1513</color>
+</resources>

@@ -97,6 +97,10 @@ public final class Engine {
 
     private String alias;
     private File saveDir;
+    /** SAF tree chosen in Settings (API 21+); null = save by path into {@link #saveDir}. */
+    private volatile String saveTreeUri;
+    /** Put single received files into Images/, Videos/, Apps/ … sub-folders. */
+    private volatile boolean groupByType = true;
     private boolean autoAccept = true;
 
     private final Map<String, Models.DiscoveredDevice> devices = new ConcurrentHashMap<>();
@@ -163,6 +167,56 @@ public final class Engine {
     public void setSaveDir(File f) {
         this.saveDir = f;
         if (f != null) f.mkdirs();
+    }
+
+    public void setSaveTreeUri(String uri) {
+        this.saveTreeUri = uri;
+    }
+
+    public void setGroupByType(boolean v) {
+        this.groupByType = v;
+    }
+
+    /** The receive session in progress (null when idle). */
+    public Models.ReceivedTransfer getCurrentTransfer() {
+        synchronized (sessionLock) {
+            return currentTransfer;
+        }
+    }
+
+    public interface AddCallback {
+        /** {@code device} is null on failure; {@code error} then says why. */
+        void onResult(Models.DiscoveredDevice device, String error);
+    }
+
+    /**
+     * Adds a device by address, like "send to IP" in the official app: POST /register to it
+     * (HTTPS, then plain HTTP for peers running with encryption off).
+     */
+    public void addDeviceByIp(final String ip, final int port, final AddCallback cb) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                for (String proto : new String[]{"https", "http"}) {
+                    Result r = postJson(baseUrl(proto, ip, port) + "/register", buildDeviceInfo(false),
+                            4000, 6000, true);
+                    if (r.code == 200) {
+                        onRegisterResponse(ip, port, proto, r, null);
+                        for (Models.DiscoveredDevice d : devices.values()) {
+                            if (ip.equals(d.ip) && d.port == port) {
+                                if (cb != null) cb.onResult(d, null);
+                                return;
+                            }
+                        }
+                        err = "The device answered but did not identify itself.";
+                        break;
+                    }
+                    if (err == null) err = r.code == -1 ? r.body : "HTTP " + r.code;
+                }
+                if (cb != null) cb.onResult(null, err);
+            }
+        }, "localsend-add-ip").start();
     }
 
     public boolean isAutoAccept() {
@@ -809,6 +863,33 @@ public final class Engine {
             return;
         }
         String senderName = info != null ? info.optString("alias", "Unknown") : "Unknown";
+        String senderFp = info != null ? info.optString("fingerprint", "") : "";
+        if (info != null && !senderFp.isEmpty() && !senderFp.equals(fingerprint)) {
+            // Make the sender reachable for replies (chat), even if discovery missed it.
+            addDevice(senderFp, ip, info.optInt("port", Constants.PORT), info);
+        }
+
+        // A text message (official app: exactly one text/plain file carrying a "preview").
+        // It needs no upload: show it and answer 204 like the official receiver.
+        if (files.length() == 1) {
+            JSONObject f = files.getJSONObject(files.keys().next());
+            String ft = f.optString("fileType", "");
+            if ((ft.equals("text/plain") || ft.equals("text")) && !f.isNull("preview")
+                    && f.optString("preview", "").length() > 0) {
+                Models.ReceivedTransfer msg = new Models.ReceivedTransfer();
+                msg.sessionId = UUID.randomUUID().toString();
+                fillSender(msg, senderName, ip, senderFp, info);
+                msg.text = f.optString("preview", "");
+                msg.time = System.currentTimeMillis();
+                msg.complete = true;
+                synchronized (sessionLock) {
+                    transfers.add(0, msg);
+                }
+                HttpIo.respond(out, 204, null, null);
+                postTransferComplete(msg);
+                return;
+            }
+        }
 
         Models.ReceivedTransfer expired;
         synchronized (sessionLock) {
@@ -826,7 +907,10 @@ public final class Engine {
             pr.id = UUID.randomUUID().toString();
             pr.senderName = senderName;
             pr.senderIp = ip;
+            pr.senderFingerprint = senderFp;
             pr.files = files;
+            Iterator<String> sz = files.keys();
+            while (sz.hasNext()) pr.totalSize += files.getJSONObject(sz.next()).optLong("size", 0);
 
             if (!autoAccept) {
                 pending.put(pr.id, pr);
@@ -867,8 +951,7 @@ public final class Engine {
                 sessionLastActivity = System.currentTimeMillis();
                 currentTransfer = new Models.ReceivedTransfer();
                 currentTransfer.sessionId = sid;
-                currentTransfer.senderName = senderName;
-                currentTransfer.senderIp = ip;
+                fillSender(currentTransfer, senderName, ip, senderFp, info);
                 currentTransfer.time = System.currentTimeMillis();
                 currentTransfer.fileCount = files.length();
                 currentTransfer.totalSize = total;
@@ -890,6 +973,21 @@ public final class Engine {
             synchronized (sessionLock) {
                 sessionPendingDecision = false;
             }
+        }
+    }
+
+    private static void fillSender(Models.ReceivedTransfer t, String name, String ip, String fp, JSONObject info) {
+        t.senderName = name;
+        t.senderIp = ip;
+        t.senderFingerprint = fp;
+        if (info != null) {
+            t.senderDeviceType = info.optString("deviceType", null);
+            t.senderDeviceModel = info.optString("deviceModel", null);
+            t.senderPort = info.optInt("port", Constants.PORT);
+            t.senderProtocol = info.optString("protocol", "https");
+        } else {
+            t.senderPort = Constants.PORT;
+            t.senderProtocol = "https";
         }
     }
 
@@ -933,6 +1031,7 @@ public final class Engine {
         }
 
         String fname = meta.optString("fileName", fid);
+        String fmime = meta.optString("fileType", null);
         String sha = meta.isNull("sha256") ? null : meta.optString("sha256", null);
         if (sha != null && sha.trim().isEmpty()) sha = null;
 
@@ -940,7 +1039,7 @@ public final class Engine {
         long copied = 0;
         int failCode = 0;
         try {
-            dest = openDestination(fname);
+            dest = openDestination(fname, fmime);
             MessageDigest md = sha != null ? MessageDigest.getInstance("SHA-256") : null;
             byte[] buf = new byte[Constants.CHUNK];
             int n;
@@ -976,9 +1075,11 @@ public final class Engine {
             if (failCode == 0 && !stillActive) failCode = 409; // cancelled meanwhile
             if (failCode == 0) {
                 rf = new Models.ReceivedFile();
-                rf.name = dest.file.getName();
+                rf.name = dest.name;
                 rf.size = copied;
                 rf.file = dest.file;
+                rf.uri = dest.uri;
+                rf.mime = fmime;
                 tr = currentTransfer;
                 tr.files.add(rf);
                 finishedFiles.add(fid);
@@ -990,12 +1091,12 @@ public final class Engine {
             }
         }
         if (failCode != 0) {
-            if (dest != null) dest.file.delete();
+            if (dest != null) dest.delete(appContext);
             respondMessage(out, failCode, failCode == 422 ? "Checksum mismatch (sha256)"
                     : failCode == 409 ? "Blocked by another session" : "Unknown error by receiver");
             return;
         }
-        scanMedia(dest.file);
+        if (dest.file != null) scanMedia(dest.file);
         HttpIo.respond(out, 200, null, null);
         postFileReceived(tr, rf);
         if (done != null) announceFinished(done);
@@ -1025,12 +1126,28 @@ public final class Engine {
     // ------------------------------------------------------------------
 
     private static final class Dest {
-        final File file;
+        final File file;   // saved by path, or null
+        final String uri;  // saved through SAF, or null
+        final String name;
         final OutputStream out;
 
         Dest(File file, OutputStream out) {
             this.file = file;
+            this.uri = null;
+            this.name = file.getName();
             this.out = out;
+        }
+
+        Dest(String uri, String name, OutputStream out) {
+            this.file = null;
+            this.uri = uri;
+            this.name = name;
+            this.out = out;
+        }
+
+        void delete(Context c) {
+            if (file != null) file.delete();
+            if (uri != null) SafStorage.delete(c, uri);
         }
     }
 
@@ -1042,14 +1159,51 @@ public final class Engine {
     }
 
     /**
-     * Opens a new file for {@code name} in the save folder, picking "name (n).ext" on
-     * collisions. Under scoped storage, files of other apps in Download/ can be
-     * invisible yet still block a name, so open failures move on to the next name, and
-     * finally to the app-private folder.
+     * Splits a received "fileName" into safe path segments. Folder transfers send relative
+     * paths ("Photos/2024/a.jpg"); ".." and empty segments are dropped so nothing can
+     * escape the save folder.
      */
-    private Dest openDestination(String name) throws IOException {
-        String base = sanitize(name);
-        if (base.isEmpty()) base = "file";
+    static List<String> safeSegments(String name) {
+        List<String> out = new ArrayList<>();
+        if (name != null) {
+            for (String part : name.replace('\\', '/').split("/")) {
+                String p = sanitize(part);
+                if (p.isEmpty() || p.equals(".") || p.equals("..")) continue;
+                while (p.startsWith(".")) p = p.substring(1); // no hidden files / ".." remnants
+                if (p.isEmpty()) continue;
+                out.add(p);
+                if (out.size() > 32) break;
+            }
+        }
+        if (out.isEmpty()) out.add("file");
+        return out;
+    }
+
+    /**
+     * Opens a new file for {@code name} in the save folder: inside its sub-folders for folder
+     * transfers, else in the per-type folder (Images/, Apps/ …) when grouping is on. Uses the
+     * SAF folder from Settings if one was chosen. Picks "name (n).ext" on collisions. Under
+     * scoped storage, files of other apps in Download/ can be invisible yet still block a
+     * name, so open failures move on to the next name, and finally to the app folder.
+     */
+    private Dest openDestination(String name, String mime) throws IOException {
+        List<String> dirs = safeSegments(name);
+        String base = dirs.remove(dirs.size() - 1);
+        if (dirs.isEmpty() && groupByType) dirs.add(FileKinds.folderName(FileKinds.of(base, mime)));
+
+        String tree = saveTreeUri;
+        if (tree != null && Build.VERSION.SDK_INT >= 21) {
+            try {
+                String uri = SafStorage.createFile(appContext, tree, dirs, base);
+                OutputStream os = appContext.getContentResolver().openOutputStream(android.net.Uri.parse(uri));
+                if (os == null) throw new IOException("provider returned no stream");
+                return new Dest(uri, SafStorage.displayName(appContext, uri, base),
+                        new java.io.BufferedOutputStream(os, Constants.CHUNK));
+            } catch (Exception e) {
+                Log.w(TAG, "cannot write to the chosen folder, using a local one: " + e);
+            }
+        }
+
         String stem = base;
         String ext = "";
         int dot = base.lastIndexOf('.');
@@ -1060,9 +1214,11 @@ public final class Engine {
         IOException last = null;
         File primary = saveDir;
         File fallback = fallbackDir();
-        File[] dirs = (primary == null || primary.equals(fallback))
+        File[] roots = (primary == null || primary.equals(fallback))
                 ? new File[]{fallback} : new File[]{primary, fallback};
-        for (File dir : dirs) {
+        for (File root : roots) {
+            File dir = root;
+            for (String d : dirs) dir = new File(dir, d);
             dir.mkdirs();
             int failures = 0;
             for (int i = 0; i < 1000 && failures < 5; i++) {
@@ -1143,7 +1299,7 @@ public final class Engine {
                         m.put("size", fs.size);
                         m.put("fileType", fs.mime);
                         m.put("sha256", JSONObject.NULL);
-                        m.put("preview", JSONObject.NULL);
+                        m.put("preview", fs.preview != null ? fs.preview : JSONObject.NULL);
                         long mod = fs.modified;
                         if (mod > 0) {
                             JSONObject md = new JSONObject();
@@ -1260,6 +1416,20 @@ public final class Engine {
             } else if (it.type == Models.OutboxItem.TYPE_URI) {
                 Models.FileSpec fs = specForUri(it);
                 out.add(fs);
+            } else if (it.type == Models.OutboxItem.TYPE_TEXT) {
+                byte[] data = (it.text == null ? "" : it.text).getBytes(UTF8);
+                Models.FileSpec fs = new Models.FileSpec(null, UUID.randomUUID() + ".txt", data.length, "text/plain");
+                fs.data = data;
+                fs.preview = it.text;
+                out.add(fs);
+            } else if (it.type == Models.OutboxItem.TYPE_FOLDER) {
+                // Relative names ("Folder/sub/file") make receivers rebuild the tree.
+                String root = sanitizeSegment(it.label);
+                if (it.uri != null && Build.VERSION.SDK_INT >= 21) {
+                    SafStorage.listTree(appContext, it.uri, root, out);
+                } else if (it.path != null) {
+                    walk(new File(it.path), root, out, 0);
+                }
             } else if (it.type == Models.OutboxItem.TYPE_APP) {
                 List<ApkUtils.ApkFile> apks = ApkUtils.getAppApks(appContext, it.packageName);
                 String sane = sanitize(it.label);
@@ -1274,6 +1444,26 @@ public final class Engine {
             }
         }
         return out;
+    }
+
+    private static void walk(File dir, String prefix, List<Models.FileSpec> out, int depth) {
+        File[] list = dir.listFiles();
+        if (list == null || depth > 32) return;
+        java.util.Arrays.sort(list);
+        for (File f : list) {
+            String name = prefix + "/" + f.getName();
+            if (f.isDirectory()) {
+                walk(f, name, out, depth + 1);
+            } else if (f.isFile() && f.canRead()) {
+                out.add(new Models.FileSpec(f, name, f.length(), guessMime(f.getName())));
+            }
+        }
+    }
+
+    /** A folder name usable as the first segment of a relative path. */
+    static String sanitizeSegment(String s) {
+        String r = s == null ? "" : s.replace('/', '_').replace('\\', '_').trim();
+        return r.isEmpty() ? "Folder" : r;
     }
 
     /** Builds an upload spec for a content URI; counts the bytes if the provider didn't say. */
@@ -1312,6 +1502,7 @@ public final class Engine {
     }
 
     private InputStream openSpec(Models.FileSpec fs) throws IOException {
+        if (fs.data != null) return new java.io.ByteArrayInputStream(fs.data);
         if (fs.file != null) return new FileInputStream(fs.file);
         return openSource(fs.uri);
     }
@@ -1528,8 +1719,13 @@ public final class Engine {
         return sb.toString().trim();
     }
 
-    private static String guessMime(String name) {
-        String mime = java.net.URLConnection.guessContentTypeFromName(name);
+    static String guessMime(String name) {
+        String mime = null;
+        try {
+            String ext = FileKinds.extension(name);
+            if (!ext.isEmpty()) mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        } catch (Throwable ignored) { }
+        if (mime == null) mime = java.net.URLConnection.guessContentTypeFromName(name);
         if (mime == null) mime = "application/octet-stream";
         return mime;
     }
