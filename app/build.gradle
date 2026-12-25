@@ -9,8 +9,8 @@ android {
         applicationId "com.localsend.nativeclient"
         minSdkVersion 14
         targetSdkVersion 33
-        versionCode 1
-        versionName "1.0"
+        versionCode 3
+        versionName "2.1"
         // No native code; keep the build fast and small.
         vectorDrawables.useSupportLibrary = false
     }
@@ -61,5 +61,8 @@ dependencies {
     // The jdk15to18 flavour avoids Java 8+ APIs that old Dalvik lacks.
     implementation 'org.bouncycastle:bcprov-jdk15to18:1.80'
     implementation 'org.bouncycastle:bctls-jdk15to18:1.80'
+    // QR code decoding for the scanner (camera frames via the framework Camera API).
+    // 3.3.x is the last line that runs on old Android without Java 8 library desugaring.
+    implementation 'com.google.zxing:core:3.3.0'
     testImplementation 'junit:junit:4.13.2'
 }

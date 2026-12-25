@@ -110,7 +110,19 @@ public final class MainActivity extends BaseActivity {
             () -> startActivity(new Intent(this, ReceiveActivity.class)),
             () -> startActivity(new Intent(this, ReceivedFilesActivity.class)),
             () -> startActivity(new Intent(this, ChatActivity.class).putExtra(ChatActivity.EXTRA_KEY, "smoke-test")),
+            () -> startActivity(new Intent(this, ScanActivity.class)),
+            // Same screens in Persian (right-to-left) to catch missing translations / RTL crashes.
             () -> {
+                L.setLang("fa");
+                startActivity(new Intent(this, SendActivity.class).putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_APPS));
+            },
+            () -> startActivity(new Intent(this, SendActivity.class).putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_FILES)),
+            () -> startActivity(new Intent(this, ReceiveActivity.class)),
+            () -> startActivity(new Intent(this, ReceivedFilesActivity.class)),
+            () -> startActivity(new Intent(this, ChatActivity.class).putExtra(ChatActivity.EXTRA_KEY, "smoke-test")),
+            () -> {
+                android.util.Log.i("LSmoke", "fa alias: " + AliasGenerator.generate() + " / " + L.s(R.string.send));
+                L.setLang("");
                 Hub.get().deleteConversation("smoke-test");
                 android.util.Log.i("LSmoke", "UI OK");
             },
@@ -191,7 +203,7 @@ public final class MainActivity extends BaseActivity {
         LinearLayout nav = Ui.hbox(this);
         nav.setBackgroundColor(p.surfaceContainer);
         Ui.pad(nav, 0, 10, 0, 14);
-        String[] labels = {"Home", "History", "Settings"};
+        String[] labels = {L.s(R.string.nav_home), L.s(R.string.nav_history), L.s(R.string.settings)};
         for (int i = 0; i < 3; i++) {
             final int idx = i;
             LinearLayout item = Ui.vbox(this);
@@ -209,14 +221,15 @@ public final class MainActivity extends BaseActivity {
                 Ui.pad(historyBadge, 4, 0, 4, 0);
                 Ui.setBg(historyBadge, Ui.rounded(this, p.primary, 8));
                 FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(Ui.WRAP, Ui.dp(this, 16), Gravity.TOP | Gravity.END);
-                bl.rightMargin = Ui.dp(this, 12);
+                Ui.marginEnd(bl, Ui.dp(this, 12));
                 pillBox.addView(historyBadge, bl);
                 historyBadge.setVisibility(View.GONE);
             }
             item.addView(pillBox, Ui.lp(Ui.dp(this, 64), Ui.dp(this, 32)));
-            navLabels[i] = Ui.text(this, labels[i], 12, p.onSurfaceVariant);
-            Ui.pad(navLabels[i], 0, 4, 0, 0);
-            item.addView(navLabels[i]);
+            navLabels[i] = Ui.oneLine(Ui.text(this, labels[i], 12, p.onSurfaceVariant));
+            navLabels[i].setGravity(Gravity.CENTER);
+            Ui.pad(navLabels[i], 2, 4, 2, 0);
+            item.addView(navLabels[i], Ui.lp(Ui.MATCH, Ui.WRAP));
             Ui.clickable(item, Color.TRANSPARENT, 16, v -> showTab(idx));
             nav.addView(item, Ui.lp(0, Ui.WRAP, 1f));
         }
@@ -297,59 +310,61 @@ public final class MainActivity extends BaseActivity {
         chip.addView(homeStatus);
         chip.setOnClickListener(v -> {
             String err = LocalSendApp.getLastError();
-            if (err != null) Ui.message(this, "LocalSend could not start", err);
+            if (err != null) Ui.message(this, L.s(R.string.could_not_start), err);
             else showTab(TAB_SETTINGS);
         });
         head.addView(chip);
         col.addView(head);
 
         col.addView(Ui.space(this, 20));
-        col.addView(Ui.oneLine(Ui.text(this, "Hi, " + LocalSendApp.getAlias(), 24, p.onSurface)));
-        col.addView(Ui.body(this, "Share files with nearby devices"));
+        col.addView(Ui.oneLine(Ui.text(this, L.s(R.string.hi_name, LocalSendApp.getAlias()), 24, p.onSurface)));
+        col.addView(Ui.body(this, L.s(R.string.home_tagline)));
         col.addView(Ui.space(this, 28));
 
         LinearLayout big = Ui.hbox(this);
         big.setGravity(Gravity.CENTER);
-        big.addView(bigAction(R.drawable.ic_up, "Send", "Files, apps, folders, text",
+        big.addView(bigAction(R.drawable.ic_up, L.s(R.string.send), L.s(R.string.send_sub),
                 p.primary, p.onPrimary, v -> startActivity(new Intent(this, SendActivity.class))), Ui.lp(0, Ui.WRAP, 1f));
-        big.addView(bigAction(R.drawable.ic_down, "Receive", "Show your address & QR",
+        big.addView(bigAction(R.drawable.ic_down, L.s(R.string.receive), L.s(R.string.receive_sub),
                 p.tertiaryContainer, p.onTertiaryContainer,
                 v -> startActivity(new Intent(this, ReceiveActivity.class))), Ui.lp(0, Ui.WRAP, 1f));
         col.addView(big);
 
         col.addView(Ui.space(this, 28));
-        col.addView(section("Quick actions"));
+        col.addView(section(L.s(R.string.quick_actions)));
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         LinearLayout quick = Ui.hbox(this);
-        quick.addView(quickCard(R.drawable.ic_qr, "My QR code", "Show my address",
+        quick.addView(quickCard(R.drawable.ic_qr, L.s(R.string.my_qr), L.s(R.string.my_qr_sub),
                 v -> startActivity(new Intent(this, ReceiveActivity.class))));
-        quick.addView(quickCard(R.drawable.ic_text, "Send text", "Message or link", v -> {
+        quick.addView(quickCard(R.drawable.ic_text, L.s(R.string.send_text), L.s(R.string.send_text_sub), v -> {
             Intent i = new Intent(this, SendActivity.class);
             i.putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_TEXT);
             startActivity(i);
         }));
-        quick.addView(quickCard(R.drawable.ic_folder, "Send folder", "Whole folders", v -> {
+        quick.addView(quickCard(R.drawable.ic_folder, L.s(R.string.send_folder), L.s(R.string.send_folder_sub), v -> {
             Intent i = new Intent(this, SendActivity.class);
             i.putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_FILES);
             i.putExtra(SendActivity.EXTRA_PICK_FOLDER, true);
             startActivity(i);
         }));
-        quick.addView(quickCard(R.drawable.ic_inbox, "Received", "Grouped by type",
+        quick.addView(quickCard(R.drawable.ic_inbox, L.s(R.string.received), L.s(R.string.grouped_by_type),
                 v -> startActivity(new Intent(this, ReceivedFilesActivity.class))));
-        quick.addView(quickCard(R.drawable.ic_link, "Send to address", "Connect by IP",
+        quick.addView(quickCard(R.drawable.ic_link, L.s(R.string.send_to_address), L.s(R.string.connect_by_ip),
                 v -> askAddress(d -> openChat(Hub.get().store.forDevice(d).key))));
+        quick.addView(quickCard(R.drawable.ic_scan, L.s(R.string.scan_qr), L.s(R.string.scan_qr_sub),
+                v -> scanQr(d -> openChat(Hub.get().store.forDevice(d).key))));
         hs.addView(quick);
         col.addView(hs, Ui.lp(Ui.MATCH, Ui.WRAP));
 
         col.addView(Ui.space(this, 24));
         LinearLayout devHead = Ui.hbox(this);
-        devHead.addView(section("Nearby devices"), Ui.lp(0, Ui.WRAP, 1f));
+        devHead.addView(section(L.s(R.string.nearby_devices)), Ui.lp(0, Ui.WRAP, 1f));
         devHead.addView(actionIcon(R.drawable.ic_refresh, v -> {
             Engine e = engine();
             if (e != null) {
                 e.discover(3000);
-                Ui.toast(this, "Scanning the network…");
+                Ui.toast(this, L.s(R.string.scanning_network));
             }
         }));
         col.addView(devHead);
@@ -378,9 +393,11 @@ public final class MainActivity extends BaseActivity {
         FrameLayout circle = Ui.circleIcon(this, icon, bg, fg, size, size * 4 / 10);
         Ui.clickable(circle, bg, -1, l);
         box.addView(circle);
-        TextView t = Ui.bold(this, label, 18, p.onSurface);
+        // Vertical LinearLayouts give children full width by default: centre the text itself.
+        TextView t = Ui.oneLine(Ui.bold(this, label, 18, p.onSurface));
+        t.setGravity(Gravity.CENTER);
         Ui.pad(t, 0, 12, 0, 0);
-        box.addView(t);
+        box.addView(t, Ui.lp(Ui.MATCH, Ui.WRAP));
         TextView s = Ui.text(this, sub, 12, p.onSurfaceVariant);
         s.setGravity(Gravity.CENTER);
         box.addView(s);
@@ -397,7 +414,7 @@ public final class MainActivity extends BaseActivity {
         card.addView(Ui.oneLine(Ui.text(this, sub, 12, p.onSurfaceVariant)));
         Ui.clickable(card, p.surfaceContainer, 20, l);
         LinearLayout.LayoutParams lp = Ui.lp(Ui.dp(this, 136), Ui.WRAP);
-        lp.rightMargin = Ui.dp(this, 10);
+        Ui.marginEnd(lp, Ui.dp(this, 10));
         card.setLayoutParams(lp);
         return card;
     }
@@ -408,25 +425,26 @@ public final class MainActivity extends BaseActivity {
         boolean running = e != null && e.isRunning();
         int dot;
         if (running) {
-            homeStatus.setText("Ready");
+            homeStatus.setText(L.s(R.string.ready));
             dot = p.success;
         } else if (LocalSendApp.getLastError() != null) {
-            homeStatus.setText("Error");
+            homeStatus.setText(L.s(R.string.error));
             dot = p.error;
         } else {
-            homeStatus.setText("Starting…");
+            homeStatus.setText(L.s(R.string.starting));
             dot = p.outline;
         }
         Ui.setBg(homeStatusDot, Ui.oval(dot));
-        homeFooter.setText((running ? "Visible as " + LocalSendApp.getAlias() + " · " + e.getLocalIp()
-                + ":" + e.getListenPort() + "\n" : "") + "Works without internet · encrypted (HTTPS)");
+        homeFooter.setText((running ? L.s(R.string.visible_as, LocalSendApp.getAlias(),
+                "\u200E" + e.getLocalIp() + ":" + e.getListenPort() + "\u200E") + "\n" : "")
+                + L.s(R.string.works_offline));
 
         homeDevices.removeAllViews();
         List<Models.DiscoveredDevice> devs = Hub.get().devices();
         if (devs.isEmpty()) {
             TextView t = Ui.body(this, running
-                    ? "No devices yet. Open LocalSend on the other device and connect both to the same Wi-Fi or hotspot."
-                    : "Starting LocalSend…");
+                    ? L.s(R.string.no_devices_yet)
+                    : L.s(R.string.starting_localsend));
             Ui.pad(t, 20, 18, 20, 18);
             homeDevices.addView(t);
             return;
@@ -440,7 +458,7 @@ public final class MainActivity extends BaseActivity {
 
     private View buildHistory() {
         LinearLayout col = Ui.vbox(this);
-        col.addView(topBar("History", false,
+        col.addView(topBar(L.s(R.string.nav_history), false,
                 actionIcon(R.drawable.ic_inbox, v -> startActivity(new Intent(this, ReceivedFilesActivity.class)))));
 
         LinearLayout list = Ui.vbox(this);
@@ -452,8 +470,8 @@ public final class MainActivity extends BaseActivity {
         filesRow.addView(Ui.circleIcon(this, R.drawable.ic_inbox, p.secondaryContainer, p.onSecondaryContainer, 48, 24));
         LinearLayout ft = Ui.vbox(this);
         Ui.pad(ft, 16, 0, 0, 0);
-        ft.addView(Ui.bold(this, "Received files", 16, p.onSurface));
-        ft.addView(Ui.body(this, received + (received == 1 ? " file" : " files") + " · grouped by type"));
+        ft.addView(Ui.bold(this, L.s(R.string.received_files), 16, p.onSurface));
+        ft.addView(Ui.body(this, L.n(R.plurals.n_files, received) + " · " + L.s(R.string.grouped_by_type)));
         filesRow.addView(ft, Ui.lp(0, Ui.WRAP, 1f));
         filesRow.addView(Ui.icon(this, R.drawable.ic_chevron_right, p.onSurfaceVariant, 20));
         Ui.clickable(filesRow, p.surfaceContainer, 20, v -> startActivity(new Intent(this, ReceivedFilesActivity.class)));
@@ -461,14 +479,14 @@ public final class MainActivity extends BaseActivity {
 
         List<MessageStore.Conversation> convs = Hub.get().store.list();
         if (convs.isEmpty()) {
-            list.addView(emptyState(R.drawable.ic_text, "No conversations yet",
-                    "Files and messages you send or receive appear here, one chat per device."));
+            list.addView(emptyState(R.drawable.ic_text, L.s(R.string.no_conversations),
+                    L.s(R.string.no_conversations_text)));
         }
         for (final MessageStore.Conversation c : convs) list.addView(conversationRow(c));
 
         historyScroll = Ui.scroll(this, list);
         col.addView(historyScroll, Ui.lp(Ui.MATCH, 0, 1f));
-        TextView start = Ui.button(this, "Start a new transfer", Ui.BTN_FILLED,
+        TextView start = Ui.button(this, L.s(R.string.start_transfer), Ui.BTN_FILLED,
                 v -> startActivity(new Intent(this, SendActivity.class)));
         col.addView(start, Ui.lpm(this, Ui.MATCH, Ui.WRAP, 16, 4, 16, 12));
         return col;
@@ -511,8 +529,8 @@ public final class MainActivity extends BaseActivity {
         row.addView(txt, Ui.lp(0, Ui.WRAP, 1f));
         Ui.clickable(row, Color.TRANSPARENT, 20, v -> openChat(c.key));
         row.setOnLongClickListener(v -> {
-            Ui.confirm(this, "Delete conversation?", "The history with " + c.alias
-                    + " is removed. Received files stay in your save folder.", "Delete",
+            Ui.confirm(this, L.s(R.string.delete_conversation), L.s(R.string.delete_conversation_text, c.alias),
+                L.s(R.string.delete),
                     () -> Hub.get().deleteConversation(c.key));
             return true;
         });
@@ -521,7 +539,7 @@ public final class MainActivity extends BaseActivity {
 
     static String previewOf(MessageStore.Message m) {
         if (m == null) return "";
-        String prefix = m.outgoing ? "You: " : "";
+        String prefix = m.outgoing ? L.s(R.string.you_prefix) + " " : "";
         String body;
         if (m.text != null) {
             body = m.text.replace('\n', ' ');
@@ -529,14 +547,14 @@ public final class MainActivity extends BaseActivity {
             body = m.files.get(0).name;
         } else {
             int n = Math.max(m.files.size(), m.fileCount);
-            body = n + " files";
+            body = L.n(R.plurals.n_files, n);
         }
         switch (m.status) {
-            case MessageStore.ST_FAILED: return prefix + body + " · failed";
-            case MessageStore.ST_DECLINED: return prefix + body + " · declined";
-            case MessageStore.ST_CANCELLED: return prefix + body + " · cancelled";
-            case MessageStore.ST_ACTIVE: return prefix + body + " · transferring…";
-            case MessageStore.ST_WAITING: return prefix + body + " · waiting…";
+            case MessageStore.ST_FAILED: return prefix + body + " · " + L.s(R.string.st_failed);
+            case MessageStore.ST_DECLINED: return prefix + body + " · " + L.s(R.string.st_declined);
+            case MessageStore.ST_CANCELLED: return prefix + body + " · " + L.s(R.string.st_cancelled);
+            case MessageStore.ST_ACTIVE: return prefix + body + " · " + L.s(R.string.st_active);
+            case MessageStore.ST_WAITING: return prefix + body + " · " + L.s(R.string.st_waiting);
             default: return prefix + body;
         }
     }
@@ -548,7 +566,7 @@ public final class MainActivity extends BaseActivity {
 
     private View buildSettings() {
         LinearLayout col = Ui.vbox(this);
-        col.addView(topBar("Settings", false));
+        col.addView(topBar(L.s(R.string.settings), false));
         LinearLayout list = Ui.vbox(this);
         Ui.pad(list, 16, 0, 16, 24);
 
@@ -570,31 +588,44 @@ public final class MainActivity extends BaseActivity {
         list.addView(profile, Ui.lpm(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
 
         // Receive
-        list.addView(section("Receive"));
+        list.addView(section(L.s(R.string.receive)));
         LinearLayout recv = group();
-        recv.addView(settingsRow(R.drawable.ic_folder_open, "Save folder", LocalSendApp.describeSaveLocation(),
+        recv.addView(settingsRow(R.drawable.ic_folder_open, L.s(R.string.save_folder), LocalSendApp.describeSaveLocation(),
                 null, v -> chooseSaveFolder()));
         final Ui.Toggle group = new Ui.Toggle(this, LocalSendApp.getGroupByType());
         group.setOnChange(() -> LocalSendApp.setGroupByType(group.isChecked()));
-        recv.addView(settingsRow(R.drawable.ic_category, "Group files by type",
-                "Images, Videos, Audio, Documents, Apps… sub-folders", group, v -> group.performClick()));
+        recv.addView(settingsRow(R.drawable.ic_category, L.s(R.string.group_by_type),
+                L.s(R.string.group_by_type_sub), group, v -> group.performClick()));
         final Ui.Toggle auto = new Ui.Toggle(this, LocalSendApp.getAutoAccept());
         auto.setOnChange(() -> LocalSendApp.setAutoAccept(auto.isChecked()));
-        recv.addView(settingsRow(R.drawable.ic_download, "Accept automatically",
-                "Otherwise you're asked for every incoming transfer", auto, v -> auto.performClick()));
+        recv.addView(settingsRow(R.drawable.ic_download, L.s(R.string.auto_accept),
+                L.s(R.string.auto_accept_sub), auto, v -> auto.performClick()));
         if (Build.VERSION.SDK_INT >= 26) {
-            recv.addView(settingsRow(R.drawable.ic_install, "Allow app installs",
-                    ApkUtils.canInstallPackages(this) ? "Allowed" : "Needed to install received APKs",
+            recv.addView(settingsRow(R.drawable.ic_install, L.s(R.string.allow_installs),
+                ApkUtils.canInstallPackages(this) ? L.s(R.string.allowed) : L.s(R.string.allow_installs_sub),
                     null, v -> ApkUtils.openInstallSettings(this)));
         }
         list.addView(recv);
 
         // Appearance
-        list.addView(section("Appearance"));
+        list.addView(section(L.s(R.string.appearance)));
         LinearLayout look = group();
-        final String[] modes = {"System default", "Light", "Dark"};
-        look.addView(settingsRow(R.drawable.ic_dark, "Theme", modes[LocalSendApp.getThemeMode()], null,
-                v -> Ui.choose(this, "Theme", modes, LocalSendApp.getThemeMode(), i -> {
+        final String[] langs = new String[L.CODES.length];
+        int curLang = 0;
+        for (int i = 0; i < langs.length; i++) {
+            langs[i] = L.NATIVE_NAMES[i] != null ? L.NATIVE_NAMES[i] : L.s(R.string.system_default);
+            if (L.CODES[i].equals(L.lang())) curLang = i;
+        }
+        final int selLang = curLang;
+        look.addView(settingsRow(R.drawable.ic_language, L.s(R.string.language), langs[selLang], null,
+                v -> Ui.choose(this, L.s(R.string.language), langs, selLang, i -> {
+                    if (i == selLang) return;
+                    L.setLang(L.CODES[i]);
+                    recreate();
+                })));
+        final String[] modes = {L.s(R.string.system_default), L.s(R.string.theme_light), L.s(R.string.theme_dark)};
+        look.addView(settingsRow(R.drawable.ic_dark, L.s(R.string.theme), modes[LocalSendApp.getThemeMode()], null,
+                v -> Ui.choose(this, L.s(R.string.theme), modes, LocalSendApp.getThemeMode(), i -> {
                     LocalSendApp.setThemeMode(i);
                     recreate();
                 })));
@@ -604,57 +635,56 @@ public final class MainActivity extends BaseActivity {
                 LocalSendApp.setDynamicColor(dyn.isChecked());
                 recreate();
             });
-            look.addView(settingsRow(R.drawable.ic_palette, "Dynamic colours",
-                    "Use your wallpaper colours (Material You) instead of LocalSend green", dyn, v -> dyn.performClick()));
+            look.addView(settingsRow(R.drawable.ic_palette, L.s(R.string.dynamic_colors),
+                L.s(R.string.dynamic_colors_sub), dyn, v -> dyn.performClick()));
         } else {
-            View row = settingsRow(R.drawable.ic_palette, "Dynamic colours", "Needs Android 12 or newer", null, null);
+            View row = settingsRow(R.drawable.ic_palette, L.s(R.string.dynamic_colors), L.s(R.string.needs_android_12), null, null);
             row.setAlpha(0.5f);
             look.addView(row);
         }
         list.addView(look);
 
         // Network
-        list.addView(section("Network"));
+        list.addView(section(L.s(R.string.network)));
         LinearLayout net = group();
-        View status = settingsRow(R.drawable.ic_wifi, "Status", "", null, v -> {
+        View status = settingsRow(R.drawable.ic_wifi, L.s(R.string.status), "", null, v -> {
             String err = LocalSendApp.getLastError();
             Engine en = engine();
-            Ui.message(this, "Status", err != null ? "Could not start:\n" + err
+            Ui.message(this, L.s(R.string.status), err != null ? L.s(R.string.could_not_start) + "\n" + err
                     : en != null && en.isRunning()
-                    ? "Listening on " + en.getLocalIp() + ":" + en.getListenPort()
-                    + "\nProtocol: LocalSend v" + Constants.PROTOCOL_VERSION + " (HTTPS)"
-                    + "\nFingerprint: " + en.getFingerprint()
-                    + "\nSave folder: " + LocalSendApp.describeSaveLocation()
-                    : "Starting…");
+                    ? L.s(R.string.status_details, en.getLocalIp() + ":" + en.getListenPort(),
+                            "LocalSend v" + Constants.PROTOCOL_VERSION + " (HTTPS)", en.getFingerprint(),
+                            LocalSendApp.describeSaveLocation())
+                    : L.s(R.string.starting));
         });
         statusSubtitle = (TextView) status.getTag();
         net.addView(status);
-        View enc = settingsRow(R.drawable.ic_lock, "Encryption",
-                "HTTPS with this device's certificate" + (Engine.USE_LEGACY_TLS ? " · TLS 1.2/1.3 via BouncyCastle" : ""),
+        View enc = settingsRow(R.drawable.ic_lock, L.s(R.string.encryption),
+                L.s(R.string.encryption_sub) + (Engine.USE_LEGACY_TLS ? " · TLS 1.2/1.3 (BouncyCastle)" : ""),
                 null, v -> {
                     Engine en = engine();
                     if (en != null && en.getFingerprint() != null) Ui.copy(this, en.getFingerprint());
                 });
         fingerprintSubtitle = (TextView) enc.getTag();
         net.addView(enc);
-        net.addView(settingsRow(R.drawable.ic_refresh, "Restart server", "Use after changing networks", null, v -> {
+        net.addView(settingsRow(R.drawable.ic_refresh, L.s(R.string.restart_server), L.s(R.string.restart_server_sub), null, v -> {
             LocalSendApp.stopEngine();
             LocalSendApp.ensureEngine();
-            Ui.toast(this, "Restarting…");
+            Ui.toast(this, L.s(R.string.restarting));
         }));
         list.addView(net);
 
         // About
-        list.addView(section("About"));
+        list.addView(section(L.s(R.string.about)));
         LinearLayout about = group();
         about.addView(settingsRow(R.drawable.ic_info, "LocalSend Native " + versionName(),
-                "Compatible with LocalSend (protocol v" + Constants.PROTOCOL_VERSION + ")", null,
+                L.s(R.string.compatible_with, Constants.PROTOCOL_VERSION), null,
                 v -> openUrl("https://github.com/aa30d/localsend-android-native")));
-        about.addView(settingsRow(R.drawable.ic_link, "LocalSend protocol", "github.com/localsend/protocol", null,
+        about.addView(settingsRow(R.drawable.ic_link, L.s(R.string.localsend_protocol), "github.com/localsend/protocol", null,
                 v -> openUrl("https://github.com/localsend/protocol")));
         list.addView(about);
 
-        TextView foot = Ui.text(this, "Made for Android 4.0+ · no tracking, no internet needed", 12, p.onSurfaceVariant);
+        TextView foot = Ui.text(this, L.s(R.string.about_footer), 12, p.onSurfaceVariant);
         foot.setGravity(Gravity.CENTER);
         Ui.pad(foot, 0, 20, 0, 0);
         list.addView(foot, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -697,15 +727,14 @@ public final class MainActivity extends BaseActivity {
         if (statusSubtitle == null) return;
         Engine e = engine();
         String s;
-        if (e != null && e.isRunning()) s = "Running on " + e.getLocalIp() + ":" + e.getListenPort();
-        else if (LocalSendApp.getLastError() != null) s = "Error — tap for details";
-        else s = "Starting…";
+        if (e != null && e.isRunning()) s = L.s(R.string.running_on, "\u200E" + e.getLocalIp() + ":" + e.getListenPort() + "\u200E");
+        else if (LocalSendApp.getLastError() != null) s = L.s(R.string.error_tap);
+        else s = L.s(R.string.starting);
         statusSubtitle.setText(s);
         statusSubtitle.setVisibility(View.VISIBLE);
         if (fingerprintSubtitle != null && e != null && e.getFingerprint() != null) {
             String fp = e.getFingerprint();
-            fingerprintSubtitle.setText("HTTPS · fingerprint " + fp.substring(0, Math.min(16, fp.length()))
-                    + "… (tap to copy)");
+            fingerprintSubtitle.setText(L.s(R.string.fingerprint_tap, fp.substring(0, Math.min(16, fp.length())) + "…"));
         }
     }
 
@@ -726,8 +755,8 @@ public final class MainActivity extends BaseActivity {
     }
 
     private void renameDevice() {
-        Ui.prompt(this, "Device name", LocalSendApp.getAlias(), "Name shown to other devices",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, "Random",
+        Ui.prompt(this, L.s(R.string.device_name), LocalSendApp.getAlias(), L.s(R.string.device_name_hint),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, L.s(R.string.random),
                 field -> {
                     field.setText(AliasGenerator.generate());
                     field.setSelection(field.getText().length());
@@ -741,28 +770,28 @@ public final class MainActivity extends BaseActivity {
 
     private void chooseSaveFolder() {
         List<String> labels = new ArrayList<>();
-        labels.add("Download/LocalSend (default)");
+        labels.add(L.s(R.string.save_default));
         final boolean saf = Build.VERSION.SDK_INT >= 21;
-        if (saf) labels.add("Choose a folder…");
-        labels.add("Enter a folder path…");
+        if (saf) labels.add(L.s(R.string.choose_folder));
+        labels.add(L.s(R.string.enter_folder_path));
         int selected = LocalSendApp.getSaveTreeUri() != null ? 1
                 : LocalSendApp.getCustomSavePath() != null ? (saf ? 2 : 1) : 0;
-        Ui.choose(this, "Save received files to", labels.toArray(new String[0]), selected, i -> {
+        Ui.choose(this, L.s(R.string.save_to), labels.toArray(new String[0]), selected, i -> {
             if (i == 0) {
                 LocalSendApp.resetSaveLocation();
                 showTab(TAB_SETTINGS);
             } else if (saf && i == 1) {
                 pickSaveTree();
             } else {
-                Ui.prompt(this, "Folder path", LocalSendApp.getSaveDir() != null
+                Ui.prompt(this, L.s(R.string.folder_path), LocalSendApp.getSaveDir() != null
                                 ? LocalSendApp.getSaveDir().getAbsolutePath() : "", "/storage/emulated/0/LocalSend",
                         InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, null, null, path -> {
                             if (path.trim().isEmpty()) return;
                             if (LocalSendApp.setCustomSavePath(path)) {
                                 showTab(TAB_SETTINGS);
                             } else {
-                                Ui.message(this, "Cannot use this folder", "\"" + path.trim()
-                                        + "\" is not writable." + (saf ? "\nTry \"Choose a folder…\" instead." : ""));
+                                Ui.message(this, L.s(R.string.cannot_use_folder), L.s(R.string.not_writable, path.trim())
+                            + (saf ? "\n" + L.s(R.string.try_choose_folder) : ""));
                             }
                         });
             }
@@ -774,7 +803,7 @@ public final class MainActivity extends BaseActivity {
         try {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_SAVE_TREE);
         } catch (Exception e) {
-            Ui.message(this, "No folder picker", "This device has no folder picker. Enter a path instead.");
+            Ui.message(this, L.s(R.string.no_folder_picker), L.s(R.string.no_folder_picker_text));
         }
     }
 
@@ -788,7 +817,7 @@ public final class MainActivity extends BaseActivity {
                 getContentResolver().takePersistableUriPermission(tree,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             } catch (Exception e) {
-                Ui.message(this, "Cannot use this folder", Engine.describeError(e));
+                Ui.message(this, L.s(R.string.cannot_use_folder), Engine.describeError(e));
                 return;
             }
             LocalSendApp.setSaveTreeUri(tree.toString());
@@ -814,7 +843,7 @@ public final class MainActivity extends BaseActivity {
             LocalSendApp.refreshSaveDir();
             if (!LocalSendApp.isUsingPublicSaveDir() && LocalSendApp.getCustomSavePath() == null
                     && LocalSendApp.getSaveTreeUri() == null) {
-                Ui.toast(this, "Storage permission denied: files are saved in the app folder");
+                Ui.toast(this, L.s(R.string.storage_denied));
             }
             if (tab == TAB_SETTINGS) showTab(TAB_SETTINGS);
         }

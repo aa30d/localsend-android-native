@@ -45,7 +45,7 @@ public final class ReceiveActivity extends BaseActivity {
         super.onCreate(savedInstanceState);
         openedAt = System.currentTimeMillis();
         LinearLayout root = root();
-        root.addView(topBar("Receive", true));
+        root.addView(topBar(L.s(R.string.receive), true));
         content = Ui.vbox(this);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
         Ui.pad(content, 20, 4, 20, 24);
@@ -55,8 +55,8 @@ public final class ReceiveActivity extends BaseActivity {
         autoRow.setBackgroundColor(p.surfaceContainer);
         Ui.pad(autoRow, 20, 10, 16, 12);
         LinearLayout at = Ui.vbox(this);
-        at.addView(Ui.text(this, "Accept automatically", 15, p.onSurface));
-        at.addView(Ui.text(this, "Off: you're asked before each transfer", 12, p.onSurfaceVariant));
+        at.addView(Ui.text(this, L.s(R.string.auto_accept), 15, p.onSurface));
+        at.addView(Ui.text(this, L.s(R.string.auto_accept_off), 12, p.onSurfaceVariant));
         autoRow.addView(at, Ui.lp(0, Ui.WRAP, 1f));
         final Ui.Toggle auto = new Ui.Toggle(this, LocalSendApp.getAutoAccept());
         auto.setOnChange(() -> LocalSendApp.setAutoAccept(auto.isChecked()));
@@ -110,10 +110,10 @@ public final class ReceiveActivity extends BaseActivity {
                 }
                 for (InetAddress a : Collections.list(nif.getInetAddresses())) {
                     if (!(a instanceof Inet4Address) || a.isLoopbackAddress()) continue;
-                    String label = n.startsWith("wlan0") ? "Wi-Fi"
-                            : n.startsWith("swlan") || n.startsWith("ap") || n.startsWith("wlan") ? "Hotspot"
-                            : n.startsWith("eth") ? "Ethernet"
-                            : n.startsWith("rndis") || n.startsWith("usb") ? "USB tethering" : n;
+                    String label = n.startsWith("wlan0") ? L.s(R.string.net_wifi)
+                : n.startsWith("swlan") || n.startsWith("ap") || n.startsWith("wlan") ? L.s(R.string.net_hotspot)
+                : n.startsWith("eth") ? L.s(R.string.net_ethernet)
+                : n.startsWith("rndis") || n.startsWith("usb") ? L.s(R.string.net_usb) : n;
                     if (n.startsWith("wlan0")) out.add(0, new Addr(a.getHostAddress(), label));
                     else out.add(new Addr(a.getHostAddress(), label));
                 }
@@ -136,13 +136,13 @@ public final class ReceiveActivity extends BaseActivity {
         content.removeAllViews();
 
         if (addrs.isEmpty()) {
-            content.addView(emptyState(R.drawable.ic_wifi_off, "You're offline",
-                    "Connect both devices to the same Wi-Fi, or turn on a hotspot here and connect the other device to it. No internet needed."));
-            content.addView(Ui.button(this, "Connect to Wi-Fi", Ui.BTN_FILLED, v -> openSettings(Settings.ACTION_WIFI_SETTINGS)),
+            content.addView(emptyState(R.drawable.ic_wifi_off, L.s(R.string.you_are_offline),
+                L.s(R.string.you_are_offline_text)));
+            content.addView(Ui.button(this, L.s(R.string.connect_wifi), Ui.BTN_FILLED, v -> openSettings(Settings.ACTION_WIFI_SETTINGS)),
                     Ui.lpm(this, Ui.MATCH, Ui.WRAP, 24, 0, 24, 8));
-            content.addView(Ui.button(this, "Turn on hotspot", Ui.BTN_OUTLINED, v -> openHotspot()),
+            content.addView(Ui.button(this, L.s(R.string.turn_on_hotspot), Ui.BTN_OUTLINED, v -> openHotspot()),
                     Ui.lpm(this, Ui.MATCH, Ui.WRAP, 24, 0, 24, 8));
-            TextView note = Ui.text(this, "This page updates by itself when a network is available.", 12, p.onSurfaceVariant);
+            TextView note = Ui.text(this, L.s(R.string.page_updates), 12, p.onSurfaceVariant);
             note.setGravity(Gravity.CENTER);
             Ui.pad(note, 24, 12, 24, 0);
             content.addView(note);
@@ -166,7 +166,7 @@ public final class ReceiveActivity extends BaseActivity {
         Ui.setBg(card, Ui.rounded(this, p.surfaceContainer, 28));
         int qr = Math.min(Ui.dp(this, 240), getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 120));
         card.addView(new QrView(this, address), Ui.lp(qr, qr));
-        TextView hint = Ui.body(this, "Scan this code, or enter this address on the sending device (\"Send to address\")");
+        TextView hint = Ui.body(this, L.s(R.string.scan_this_code));
         hint.setGravity(Gravity.CENTER);
         Ui.pad(hint, 0, 16, 0, 8);
         card.addView(hint);
@@ -175,14 +175,14 @@ public final class ReceiveActivity extends BaseActivity {
         Ui.clickable(addr, Color.TRANSPARENT, 12, v -> Ui.copy(this, address));
         Ui.pad(addr, 12, 4, 12, 4);
         card.addView(addr);
-        TextView who = Ui.text(this, "Visible as " + LocalSendApp.getAlias() + " · " + label, 13, p.onSurfaceVariant);
+        TextView who = Ui.text(this, L.s(R.string.visible_as, LocalSendApp.getAlias(), label), 13, p.onSurfaceVariant);
         who.setGravity(Gravity.CENTER);
         card.addView(who);
         LinearLayout.LayoutParams clp = Ui.lp(Ui.MATCH, Ui.WRAP);
         content.addView(card, clp);
 
         if (addrs.size() > 1) {
-            StringBuilder sb = new StringBuilder("Also reachable at ");
+            StringBuilder sb = new StringBuilder(L.s(R.string.also_reachable) + " ");
             boolean first = true;
             for (Addr a : addrs) {
                 if (a.ip.equals(ip)) continue;
@@ -212,7 +212,7 @@ public final class ReceiveActivity extends BaseActivity {
             LinearLayout card = Ui.vbox(this);
             Ui.pad(card, 20, 16, 20, 16);
             Ui.setBg(card, Ui.rounded(this, p.secondaryContainer, 24));
-            card.addView(Ui.oneLine(Ui.bold(this, "Receiving from " + pr.peer, 16, p.onSecondaryContainer)));
+            card.addView(Ui.oneLine(Ui.bold(this, L.s(R.string.receiving_from, pr.peer), 16, p.onSecondaryContainer)));
             card.addView(Ui.oneLine(Ui.text(this, pr.currentFile != null ? pr.currentFile : "…", 13, p.onSecondaryContainer)));
             Ui.Bar bar = new Ui.Bar(this);
             bar.setProgress(RateMeter.percent(pr));
@@ -235,10 +235,10 @@ public final class ReceiveActivity extends BaseActivity {
             card.addView(Ui.circleIcon(this, R.drawable.ic_check, p.primary, p.onPrimary, 36, 20));
             LinearLayout t = Ui.vbox(this);
             Ui.pad(t, 12, 0, 8, 0);
-            t.addView(Ui.oneLine(Ui.bold(this, "From " + c.alias, 15, p.onSecondaryContainer)));
+            t.addView(Ui.oneLine(Ui.bold(this, L.s(R.string.from_name, c.alias), 15, p.onSecondaryContainer)));
             t.addView(Ui.oneLine(Ui.text(this, MainActivity.previewOf(lm), 13, p.onSecondaryContainer)));
             card.addView(t, Ui.lp(0, Ui.WRAP, 1f));
-            card.addView(Ui.button(this, "Open", Ui.BTN_FILLED, v -> openChat(c.key)));
+            card.addView(Ui.button(this, L.s(R.string.open), Ui.BTN_FILLED, v -> openChat(c.key)));
             statusBox.addView(card, Ui.lp(Ui.MATCH, Ui.WRAP));
             statusBox.addView(Ui.space(this, 12));
         }
@@ -249,8 +249,8 @@ public final class ReceiveActivity extends BaseActivity {
         View dot = new View(this);
         Ui.setBg(dot, Ui.oval(running ? p.success : p.outline));
         pill.addView(dot, Ui.lp(Ui.dp(this, 8), Ui.dp(this, 8)));
-        TextView pt = Ui.text(this, running ? "Waiting for sender…"
-                : LocalSendApp.getLastError() != null ? "Could not start — see Settings" : "Starting…", 14, p.onSurface);
+        TextView pt = Ui.text(this, running ? L.s(R.string.waiting_sender)
+                : LocalSendApp.getLastError() != null ? L.s(R.string.could_not_start_settings) : L.s(R.string.starting), 14, p.onSurface);
         Ui.pad(pt, 10, 0, 0, 0);
         pill.addView(pt);
         LinearLayout.LayoutParams pl = Ui.lp(Ui.WRAP, Ui.WRAP);

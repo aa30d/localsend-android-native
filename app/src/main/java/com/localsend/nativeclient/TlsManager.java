@@ -109,7 +109,7 @@ public final class TlsManager {
             String[] supported = socket.getSupportedProtocols();
             java.util.ArrayList<String> wanted = new java.util.ArrayList<>();
             for (String p : supported) {
-                String u = p.toUpperCase();
+                String u = p.toUpperCase(java.util.Locale.US);
                 if (u.startsWith("TLS")) wanted.add(p);
             }
             if (!wanted.isEmpty()) {
@@ -123,7 +123,7 @@ public final class TlsManager {
             String[] supported = socket.getSupportedProtocols();
             java.util.ArrayList<String> wanted = new java.util.ArrayList<>();
             for (String p : supported) {
-                String u = p.toUpperCase();
+                String u = p.toUpperCase(java.util.Locale.US);
                 if (u.startsWith("TLS")) wanted.add(p);
             }
             if (!wanted.isEmpty()) {
@@ -135,7 +135,7 @@ public final class TlsManager {
     private static String toHex(byte[] bytes) {
         StringBuilder sb = new StringBuilder();
         for (byte b : bytes) {
-            sb.append(String.format("%02x", b));
+            sb.append(String.format(java.util.Locale.US, "%02x", b));
         }
         return sb.toString();
     }

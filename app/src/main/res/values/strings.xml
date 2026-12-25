@@ -1,81 +1,304 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">LocalSend Native</string>
+    <string name="app_name" translatable="false">LocalSend Native</string>
 
-    <!-- Tabs -->
-    <string name="tab_send">Send</string>
-    <string name="tab_receive">Receive</string>
-    <string name="tab_apps">Apps</string>
-    <string name="tab_settings">Settings</string>
-
-    <!-- Send tab -->
-    <string name="send_hint">Pick files / apps, then tap a device to send.</string>
-    <string name="btn_add_files">Add files</string>
-    <string name="btn_add_apps">Add apps</string>
-    <string name="btn_clear">Clear</string>
-    <string name="btn_scan">Scan</string>
-    <string name="outbox_empty">Nothing selected to send.</string>
-    <string name="devices_title">Nearby devices</string>
-    <string name="no_devices">No devices found. Make sure the other device runs LocalSend on the same Wi-Fi.</string>
-    <string name="sending_to">Sending to %s…</string>
-    <string name="sent_summary">Sent %1$d of %2$d file(s).</string>
-
-    <!-- Receive tab -->
-    <string name="receive_title">Incoming &amp; received</string>
-    <string name="auto_accept">Auto-accept transfers</string>
-    <string name="received_empty">No transfers yet.</string>
-    <string name="incoming_from">Incoming from %1$s (%2$s)</string>
-    <string name="btn_accept">Accept</string>
-    <string name="btn_decline">Decline</string>
-    <string name="btn_install">Install APK(s)</string>
-    <string name="btn_open_folder">Open folder</string>
-    <string name="installing">Installing…</string>
-
-    <!-- Apps tab -->
-    <string name="apps_title">Installed apps (share APK)</string>
-    <string name="apps_empty">No apps found.</string>
-    <string name="split_badge">split</string>
-    <string name="btn_share_this_app">Share</string>
-
-    <!-- Settings -->
-    <string name="settings_title">Settings</string>
-    <string name="device_name">Device name</string>
-    <string name="save_dir">Save folder</string>
-    <string name="about">LocalSend Native — a lightweight Android client for the LocalSend v2 protocol. Based on the localsend-cli Python implementation.</string>
-    <string name="enable_install_title">Enable app installs</string>
-    <string name="enable_install_summary">Android 8+ requires you to allow installing unknown apps for this app.</string>
-    <string name="btn_enable_install">Open settings</string>
-    <string name="protocol_version">Protocol: v2.0</string>
-
-    <!-- Misc -->
-    <string name="not_running">Engine not running.</string>
-    <string name="starting">Starting… (first launch generates this device\'s TLS key, this can take a few seconds)</string>
-    <string name="start_failed">Engine failed to start:\n%1$s\n\nUse \"Restart engine\" in Settings to retry.</string>
-    <string name="running_on">Listening on %1$s (port %2$d)</string>
-    <string name="toast_sent">Transfer finished.</string>
-    <string name="toast_failed">Transfer failed.</string>
-    <string name="toast_no_target">Select a device first.</string>
-    <string name="toast_empty">Nothing to send.</string>
-    <string name="toast_install_started">Install started — confirm in the system installer.</string>
-    <string name="toast_install_ok">App installed.</string>
-    <string name="toast_install_fail">Install failed.</string>
-    <string name="toast_need_permission">Please allow installing unknown apps in Settings.</string>
-    <string name="perm_install">Install unknown apps permission is required to install APKs.</string>
-    <string name="show_system_apps">Show system apps</string>
-    <string name="apps_loading">Loading apps…</string>
-    <string name="apps_none">No apps to show.</string>
-    <string name="apps_send_none">Tap apps to select</string>
-    <string name="apps_send_n">Send %1$d selected app(s)</string>
-    <string name="storage_denied">Storage permission denied: files are saved in the app folder instead of Download/LocalSend.</string>
-    <!-- Progress / errors -->
-    <string name="sending_file">Sending to %1$s: %2$s</string>
-    <string name="receiving_from">Receiving from %1$s: %2$s</string>
-    <string name="sent_detail">Sent %1$d of %2$d file(s) · %3$s in %4$s (avg %5$s/s)</string>
-    <string name="error_title">Error</string>
-    <string name="btn_copy">Copy</string>
-    <string name="btn_close">Close</string>
+    <!-- Common -->
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="copy">Copy</string>
     <string name="copied">Copied to clipboard</string>
-    <string name="tap_to_copy_hint">(tap for details, long-press to copy)</string>
-    <string name="read_failed">Cannot read \"%1$s\":\n%2$s</string>
-    <string name="added_n_files">Added %1$d file(s)</string>
+    <string name="done">Done</string>
+    <string name="delete">Delete</string>
+    <string name="open">Open</string>
+    <string name="send">Send</string>
+    <string name="receive">Receive</string>
+    <string name="accept">Accept</string>
+    <string name="decline">Decline</string>
+    <string name="retry">Try again</string>
+    <string name="settings">Settings</string>
+    <string name="allow_access">Allow access</string>
+    <string name="open_settings">Open settings</string>
+
+    <!-- Device picker, incoming requests -->
+    <string name="perm_in_settings">Allow the permission in Settings → Permissions</string>
+    <plurals name="wants_to_send">
+        <item quantity="one">wants to send you %d file</item>
+        <item quantity="other">wants to send you %d files</item>
+    </plurals>
+    <plurals name="n_more">
+        <item quantity="one">+ %d more</item>
+        <item quantity="other">+ %d more</item>
+    </plurals>
+    <string name="incoming_transfer">Incoming transfer</string>
+    <string name="looking_for_devices">Looking for devices… Open LocalSend on the other device and connect both to the same network.</string>
+    <string name="recent">Recent</string>
+    <string name="scan_qr">Scan QR code</string>
+    <string name="enter_address">Enter address</string>
+    <string name="scan_again">Search again</string>
+    <string name="scanning_network">Searching the network…</string>
+    <string name="send_to">Send to</string>
+    <string name="maybe_offline">offline?</string>
+    <string name="address_hint">192.168.1.20 or 192.168.1.20:53317</string>
+    <string name="not_an_address">That is not an IP address</string>
+    <string name="qr_not_localsend">No address in this QR code</string>
+    <string name="not_running_yet">LocalSend is still starting</string>
+    <string name="connecting_to">Connecting to %s…</string>
+    <string name="cannot_reach">Cannot reach %s</string>
+    <string name="no_answer">No answer</string>
+
+    <!-- QR scanner -->
+    <string name="flashlight">Flashlight</string>
+    <string name="scan_hint">Point the camera at the QR code on the other device\'s Receive page</string>
+    <string name="enter_address_instead">Enter address instead</string>
+    <string name="no_camera">This device has no camera</string>
+    <string name="camera_denied">Camera access is needed to scan QR codes</string>
+    <string name="camera_error">Cannot open the camera</string>
+
+    <!-- Main screen, history, settings -->
+    <string name="could_not_start">LocalSend could not start</string>
+    <string name="hi_name">Hi, %s</string>
+    <string name="home_tagline">Share files with nearby devices</string>
+    <string name="send_sub">Files, apps, folders, text</string>
+    <string name="receive_sub">Show your address &amp; QR</string>
+    <string name="quick_actions">Quick actions</string>
+    <string name="my_qr">My QR code</string>
+    <string name="my_qr_sub">Show my address</string>
+    <string name="send_text">Send text</string>
+    <string name="send_text_sub">Message or link</string>
+    <string name="send_folder">Send folder</string>
+    <string name="send_folder_sub">Whole folders</string>
+    <string name="received">Received</string>
+    <string name="grouped_by_type">grouped by type</string>
+    <string name="send_to_address">Send to address</string>
+    <string name="connect_by_ip">Connect by IP</string>
+    <string name="nearby_devices">Nearby devices</string>
+    <string name="ready">Ready</string>
+    <string name="error">Error</string>
+    <string name="starting">Starting…</string>
+    <string name="visible_as">Visible as %1$s · %2$s</string>
+    <string name="works_offline">Works without internet · encrypted (HTTPS)</string>
+    <string name="no_devices_yet">No devices yet. Open LocalSend on the other device and connect both to the same Wi-Fi or hotspot.</string>
+    <string name="starting_localsend">Starting LocalSend…</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_history">History</string>
+    <string name="received_files">Received files</string>
+    <plurals name="n_files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <string name="no_conversations">No conversations yet</string>
+    <string name="no_conversations_text">Files and messages you send or receive appear here, one chat per device.</string>
+    <string name="start_transfer">Start a new transfer</string>
+    <string name="delete_conversation">Delete conversation?</string>
+    <string name="delete_conversation_text">The history with %s is removed. Received files stay in your save folder.</string>
+    <string name="you_prefix">You:</string>
+    <string name="st_failed">failed</string>
+    <string name="st_declined">declined</string>
+    <string name="st_cancelled">cancelled</string>
+    <string name="st_active">transferring…</string>
+    <string name="st_waiting">waiting…</string>
+    <string name="save_folder">Save folder</string>
+    <string name="group_by_type">Group files by type</string>
+    <string name="group_by_type_sub">Images, Videos, Audio, Documents, Apps… sub-folders</string>
+    <string name="auto_accept">Accept automatically</string>
+    <string name="auto_accept_sub">Otherwise you\'re asked for every incoming transfer</string>
+    <string name="allow_installs">Allow app installs</string>
+    <string name="allowed">Allowed</string>
+    <string name="allow_installs_sub">Needed to install received APKs</string>
+    <string name="appearance">Appearance</string>
+    <string name="language">Language</string>
+    <string name="system_default">System default</string>
+    <string name="theme">Theme</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="dynamic_colors">Dynamic colours</string>
+    <string name="dynamic_colors_sub">Use your wallpaper colours (Material You) instead of LocalSend green</string>
+    <string name="needs_android_12">Needs Android 12 or newer</string>
+    <string name="network">Network</string>
+    <string name="status">Status</string>
+    <string name="status_details">Listening on %1$s\nProtocol: %2$s\nFingerprint: %3$s\nSave folder: %4$s</string>
+    <string name="encryption">Encryption</string>
+    <string name="encryption_sub">HTTPS with this device\'s certificate</string>
+    <string name="restart_server">Restart server</string>
+    <string name="restart_server_sub">Use after changing networks</string>
+    <string name="restarting">Restarting…</string>
+    <string name="about">About</string>
+    <string name="compatible_with">Compatible with LocalSend (protocol v%s)</string>
+    <string name="localsend_protocol">LocalSend protocol</string>
+    <string name="about_footer">Made for Android 4.0+ · no tracking, no internet needed</string>
+    <string name="running_on">Running on %s</string>
+    <string name="error_tap">Error — tap for details</string>
+    <string name="fingerprint_tap">HTTPS · fingerprint %s (tap to copy)</string>
+    <string name="device_name">Device name</string>
+    <string name="device_name_hint">Name shown to other devices</string>
+    <string name="random">Random</string>
+    <string name="save_default">Download/LocalSend (default)</string>
+    <string name="choose_folder">Choose a folder…</string>
+    <string name="enter_folder_path">Enter a folder path…</string>
+    <string name="save_to">Save received files to</string>
+    <string name="folder_path">Folder path</string>
+    <string name="cannot_use_folder">Cannot use this folder</string>
+    <string name="not_writable">\"%s\" is not writable.</string>
+    <string name="try_choose_folder">Try \"Choose a folder…\" instead.</string>
+    <string name="no_folder_picker">No folder picker</string>
+    <string name="no_folder_picker_text">This device has no folder picker. Enter a path instead.</string>
+    <string name="storage_denied">Storage permission denied: files are saved in the app folder</string>
+
+    <!-- Send page -->
+    <string name="browse_files">Browse your files</string>
+    <string name="browse_files_text">Allow storage access to browse folders here, or use the system picker.</string>
+    <string name="browse_files_text_folder">Allow storage access to browse folders here, or use the system picker / \"Pick a folder\".</string>
+    <string name="only_media_listed">Only media files are listed without \"All files access\".</string>
+    <string name="allow_all_files">Allow</string>
+    <string name="send_to_name">Send to %s</string>
+    <string name="select_files">Select files</string>
+    <string name="search_apps">Search apps</string>
+    <string name="search_media">Search media</string>
+    <string name="search_folder">Search in this folder</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_media">Media</string>
+    <string name="tab_files">Files</string>
+    <string name="tab_text">Text</string>
+    <string name="clear_all">Clear all</string>
+    <string name="selected">Selected</string>
+    <string name="selected_n">Selected (%d)</string>
+    <string name="select_first">Select something to send first</string>
+    <string name="kind_app">App</string>
+    <string name="kind_folder">Folder</string>
+    <string name="kind_text">Text</string>
+    <string name="with_obb">with OBB</string>
+    <string name="obb">OBB</string>
+    <string name="split">split</string>
+    <string name="system_apps">System apps</string>
+    <string name="loading_apps">Loading apps…</string>
+    <string name="no_apps">No apps to show</string>
+    <string name="no_match">Nothing matches \"%s\"</string>
+    <string name="filter_all">All</string>
+    <string name="filter_photos">Photos</string>
+    <string name="filter_videos">Videos</string>
+    <string name="filter_audio">Audio</string>
+    <string name="system_picker">System picker</string>
+    <string name="see_media">See your photos and videos</string>
+    <string name="see_media_text">Allow access to pick media here, or use the system picker.</string>
+    <string name="pick_folder">Pick a folder</string>
+    <string name="storage">Storage</string>
+    <string name="send_message_to">Send a message to %s.</string>
+    <string name="send_message_text">Send a message or link. It arrives like a text message from the official LocalSend app.</string>
+    <string name="type_message">Type a message…</string>
+    <string name="paste">Paste</string>
+    <string name="type_first">Type something first</string>
+    <string name="no_file_picker">No file picker</string>
+    <string name="tap_circle_folder">Tap the circle next to a folder to select it</string>
+    <plurals name="added_files">
+        <item quantity="one">Added %d file</item>
+        <item quantity="other">Added %d files</item>
+    </plurals>
+    <string name="added_folder">Added folder %s</string>
+    <string name="cannot_read_file">Cannot read file</string>
+    <string name="cannot_read_name">Cannot read \"%s\":</string>
+
+    <!-- Chat -->
+    <string name="say_hello">Say hello</string>
+    <string name="say_hello_text">Send files, apps, folders or a message to %s.</string>
+    <string name="message">Message</string>
+    <string name="online">Online</string>
+    <string name="offline">Offline</string>
+    <string name="not_reachable">%s is not reachable</string>
+    <string name="receiving">Receiving…</string>
+    <string name="sending">Sending…</string>
+    <string name="waiting_accept">Waiting for %s to accept…</string>
+    <string name="install_app">Install app</string>
+    <string name="install_app_n">Install app (%d APKs)</string>
+    <string name="failed">Failed</string>
+    <string name="details">details</string>
+    <string name="declined">Declined</string>
+    <string name="cancelled">Cancelled</string>
+    <string name="transfer_problem">Transfer problem</string>
+
+    <!-- Receive page -->
+    <string name="auto_accept_off">Off: you\'re asked before each transfer</string>
+    <string name="net_wifi">Wi-Fi</string>
+    <string name="net_hotspot">Hotspot</string>
+    <string name="net_ethernet">Ethernet</string>
+    <string name="net_usb">USB tethering</string>
+    <string name="you_are_offline">You\'re offline</string>
+    <string name="you_are_offline_text">Connect both devices to the same Wi-Fi, or turn on a hotspot here and connect the other device to it. No internet needed.</string>
+    <string name="connect_wifi">Connect to Wi-Fi</string>
+    <string name="turn_on_hotspot">Turn on hotspot</string>
+    <string name="page_updates">This page updates by itself when a network is available.</string>
+    <string name="scan_this_code">Scan this code, or enter this address on the sending device (\"Send to address\")</string>
+    <string name="also_reachable">Also reachable at</string>
+    <string name="receiving_from">Receiving from %s</string>
+    <string name="from_name">From %s</string>
+    <string name="waiting_sender">Waiting for sender…</string>
+    <string name="could_not_start_settings">Could not start — see Settings</string>
+
+    <!-- Received files -->
+    <string name="nothing_received">Nothing received yet</string>
+    <string name="nothing_received_text">Files that other devices send you appear here, sorted by type.</string>
+    <string name="saving_to">Saving to %s</string>
+    <string name="install">Install</string>
+    <string name="show_in_chat">Show in conversation</string>
+    <string name="delete_file">Delete file?</string>
+    <string name="delete_file_text">%s will be deleted from this device.</string>
+
+    <!-- Hub -->
+    <string name="received_x_of_y">Received %1$d of %2$d files</string>
+    <string name="not_running_try_again">LocalSend is not running yet. Try again in a moment.</string>
+    <string name="sent_x_of_y">Sent %1$d of %2$d files</string>
+    <string name="file_gone">File no longer exists</string>
+    <string name="no_app_to_open">No app can open this file</string>
+    <string name="no_apks">No APK files in this transfer</string>
+    <string name="allow_installs_then">Allow installing apps from LocalSend, then tap Install again</string>
+    <string name="installing">Installing…</string>
+    <string name="app_installed">App installed</string>
+    <string name="install_failed">Install failed</string>
+    <string name="unknown_error">Unknown error</string>
+
+    <!-- OBB -->
+    <string name="copying_obb">Copying OBB files…</string>
+    <string name="obb_copy_failed">Could not place OBB files</string>
+
+    <!-- Transfer errors -->
+    <string name="err_no_identity">The device answered but did not identify itself.</string>
+    <string name="err_nothing_to_send">Nothing to send.</string>
+    <string name="err_pin">Receiver requires a PIN (not supported yet).</string>
+    <string name="err_declined">Transfer declined by receiver.</string>
+    <string name="err_busy">Receiver is busy with another transfer.</string>
+    <string name="err_too_many">Receiver: too many requests, try again later.</string>
+    <string name="err_prepare">Preparing the transfer failed (HTTP %s)</string>
+    <string name="err_aborted">Receiver aborted the transfer (HTTP %s).</string>
+    <string name="err_upload">Upload of %1$s failed (HTTP %2$s).</string>
+
+
+    <!-- File kinds -->
+    <string-array name="kind_labels">
+        <item>Images</item>
+        <item>Videos</item>
+        <item>Audio</item>
+        <item>Documents</item>
+        <item>Apps</item>
+        <item>Archives</item>
+        <item>Other</item>
+        <item>Folders</item>
+    </string-array>
+
+    <string name="internal_storage">Internal storage</string>
+
+    <!-- Installer -->
+    <string name="needs_android_5">Needs Android 5.0+.</string>
+    <string name="install_perm_missing">Install permission not granted.</string>
+    <string name="split_needs_5">Split APKs need Android 5.0+.</string>
+    <string name="install_started">Install started.</string>
+    <string name="cannot_show_install">Cannot show the install dialog</string>
+    <string name="permission_denied">Permission denied</string>
+
+    <!-- Notification -->
+    <string name="service_description">LocalSend background transfer service</string>
+    <string name="listening_on_port">Listening on port %s</string>
+    <string name="not_running">Not running</string>
+
+    <!-- Home -->
+    <string name="scan_qr_sub">Connect with a code</string>
 </resources>

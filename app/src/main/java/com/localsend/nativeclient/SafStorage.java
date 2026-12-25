@@ -142,7 +142,7 @@ final class SafStorage {
             if (colon >= 0) {
                 String vol = id.substring(0, colon);
                 String path = id.substring(colon + 1);
-                String volName = "primary".equalsIgnoreCase(vol) ? "Internal storage" : vol;
+                String volName = "primary".equalsIgnoreCase(vol) ? L.s(R.string.internal_storage) : vol;
                 return path.isEmpty() ? volName : volName + "/" + path;
             }
             return treeName(c, treeUri);

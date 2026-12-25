@@ -49,8 +49,6 @@ public final class ApkUtils {
         PackageManager pm = context.getPackageManager();
         List<ApplicationInfo> apps = pm.getInstalledApplications(0);
         for (ApplicationInfo ai : apps) {
-            // Skip our own app.
-            if (ai.packageName.equals(context.getPackageName())) continue;
             boolean system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
                     | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
             if (system) {
@@ -67,6 +65,10 @@ public final class ApkUtils {
                     && ai.splitSourceDirs != null && ai.splitSourceDirs.length > 0;
             e.size = apkSize(context, ai);
             e.system = system;
+            for (File f : obbFiles(ai.packageName)) {
+                e.obbCount++;
+                e.obbSize += f.length();
+            }
             out.add(e);
         }
         Collections.sort(out, new Comparator<Models.AppEntry>() {
@@ -76,6 +78,39 @@ public final class ApkUtils {
             }
         });
         return out;
+    }
+
+    /** Android/obb/&lt;package&gt; on the primary shared storage. */
+    public static File obbDir(String packageName) {
+        return new File(android.os.Environment.getExternalStorageDirectory(), "Android/obb/" + packageName);
+    }
+
+    /**
+     * Non-empty expansion files of an app (games keep their data there). Empty when the folder
+     * is missing, empty, or not readable (Android 11+ needs all-files access for other apps).
+     */
+    public static List<File> obbFiles(String packageName) {
+        List<File> out = new ArrayList<>();
+        File[] list = obbDir(packageName).listFiles();
+        if (list == null) return out;
+        java.util.Arrays.sort(list);
+        for (File f : list) {
+            if (f.isFile() && f.length() > 0 && f.canRead()) out.add(f);
+        }
+        return out;
+    }
+
+    private static final java.util.regex.Pattern OBB_NAME =
+            java.util.regex.Pattern.compile("^(?:main|patch)\\.\\d+\\.([A-Za-z][\\w]*(?:\\.[A-Za-z_][\\w]*)+)\\.obb$");
+
+    /** Package of a standard expansion file name ("main.12.com.game.obb"), or null. */
+    public static String obbPackage(String fileName) {
+        if (fileName == null) return null;
+        String n = fileName;
+        int slash = n.lastIndexOf('/');
+        if (slash >= 0) n = n.substring(slash + 1);
+        java.util.regex.Matcher m = OBB_NAME.matcher(n);
+        return m.matches() ? m.group(1) : null;
     }
 
     private static long apkSize(Context context, ApplicationInfo ai) {
@@ -132,7 +167,7 @@ public final class ApkUtils {
     /** Installs APKs saved through the Storage Access Framework (Android 5.0+ only). */
     public static void installUris(final Context context, final List<Uri> uris, final InstallResult cb) {
         if (Build.VERSION.SDK_INT < 21) {
-            if (cb != null) cb.onResult(false, "Needs Android 5.0+.");
+            if (cb != null) cb.onResult(false, L.s(R.string.needs_android_5));
             return;
         }
         List<Source> sources = new ArrayList<>();
@@ -162,12 +197,12 @@ public final class ApkUtils {
      */
     public static void installSplit(final Context context, final List<File> apks, final InstallResult cb) {
         if (apks == null || apks.isEmpty()) {
-            if (cb != null) cb.onResult(false, "No APK files.");
+            if (cb != null) cb.onResult(false, L.s(R.string.no_apks));
             return;
         }
 
         if (!canInstallPackages(context)) {
-            if (cb != null) cb.onResult(false, "Install permission not granted.");
+            if (cb != null) cb.onResult(false, L.s(R.string.install_perm_missing));
             return;
         }
 
@@ -190,7 +225,7 @@ public final class ApkUtils {
         } else {
             // API < 21: only single (base) APK, via the classic installer intent.
             if (apks.size() > 1) {
-                if (cb != null) cb.onResult(false, "Split APKs need Android 5.0+.");
+                if (cb != null) cb.onResult(false, L.s(R.string.split_needs_5));
                 return;
             }
             try {
@@ -199,7 +234,7 @@ public final class ApkUtils {
                 i.putExtra(Intent.EXTRA_RETURN_RESULT, true);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 context.startActivity(i);
-                if (cb != null) cb.onResult(true, "Install started.");
+                if (cb != null) cb.onResult(true, L.s(R.string.install_started));
             } catch (Exception e) {
                 if (cb != null) cb.onResult(false, e.getMessage());
             }
@@ -210,7 +245,7 @@ public final class ApkUtils {
     @android.annotation.TargetApi(21)
     private static void installSession(final Context context, final List<Source> apks, final InstallResult cb) {
         if (!canInstallPackages(context)) {
-            if (cb != null) cb.onResult(false, "Install permission not granted.");
+            if (cb != null) cb.onResult(false, L.s(R.string.install_perm_missing));
             return;
         }
         {
@@ -258,7 +293,7 @@ public final class ApkUtils {
                                             context.startActivity(confirm);
                                             return;
                                         } catch (Exception e) {
-                                            msg = "Cannot show the install dialog: " + e.getMessage();
+                                            msg = L.s(R.string.cannot_show_install) + ": " + e.getMessage();
                                         }
                                     }
                                 }
@@ -280,7 +315,7 @@ public final class ApkUtils {
                         session.close();
                     } catch (SecurityException e) {
                         Log.w("ApkUtils", "install denied", e);
-                        if (cb != null) cb.onResult(false, "Permission denied: " + e.getMessage());
+                        if (cb != null) cb.onResult(false, L.s(R.string.permission_denied) + ": " + e.getMessage());
                     } catch (Exception e) {
                         Log.w("ApkUtils", "install failed", e);
                         if (cb != null) cb.onResult(false, e.getMessage());
@@ -305,7 +340,7 @@ public final class ApkUtils {
         File[] files = dir.listFiles();
         if (files == null) return out;
         for (File f : files) {
-            if (f.isFile() && f.getName().toLowerCase().endsWith(".apk")) out.add(f);
+            if (f.isFile() && f.getName().toLowerCase(java.util.Locale.US).endsWith(".apk")) out.add(f);
         }
         return out;
     }

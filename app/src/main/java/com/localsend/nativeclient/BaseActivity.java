@@ -31,8 +31,20 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
     /** Request sheets open on this screen (request id -> dialog), handed over on pause. */
     private final java.util.Map<String, Dialog> requestDialogs = new java.util.HashMap<>();
 
+    private String langKey;
+    private DeviceCallback scanCallback;
+    protected static final int REQ_SCAN = 7001;
+    private static final int REQ_PERMS = 7002;
+    private Runnable permsDone;
+
+    @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(L.wrap(base));
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        langKey = L.key();
         p = Palette.get(this);
         paletteKey = p.dark + "/" + p.dynamic;
         setTheme(p.dark ? (p.dynamic ? R.style.AppTheme_Dark_Dynamic : R.style.AppTheme_Dark)
@@ -40,6 +52,7 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
         super.onCreate(savedInstanceState);
         getWindow().setBackgroundDrawable(new ColorDrawable(p.bg));
         setBarColors(p.bg, p.bg);
+        L.applyDirection(getWindow().getDecorView());
     }
 
     protected void setBarColors(int status, int nav) {
@@ -58,7 +71,7 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
     protected void onResume() {
         super.onResume();
         Palette now = Palette.get(this);
-        if (!paletteKey.equals(now.dark + "/" + now.dynamic)) {
+        if (!paletteKey.equals(now.dark + "/" + now.dynamic) || !langKey.equals(L.key())) {
             recreate();
             return;
         }
@@ -111,6 +124,64 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
     /** Screen refresh hook (main thread). */
     protected void onEvents(int events) { }
 
+    // ------------------------------------------------------------------ permissions
+
+    /** True if every permission is granted (always on Android < 6). */
+    @android.annotation.TargetApi(23)
+    protected boolean granted(String... perms) {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        for (String perm : perms) {
+            if (checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Asks for runtime permissions. When Android won't show the dialog any more ("don't ask
+     * again", or denied twice), opens this app's settings page instead. {@code done} runs after.
+     */
+    @android.annotation.TargetApi(23)
+    protected void requestPerms(Runnable done, String... perms) {
+        if (Build.VERSION.SDK_INT < 23 || granted(perms)) {
+            if (done != null) done.run();
+            return;
+        }
+        android.content.SharedPreferences sp = getSharedPreferences("localsend", MODE_PRIVATE);
+        boolean askedBefore = sp.getBoolean("asked:" + perms[0], false);
+        boolean rationale = false;
+        for (String perm : perms) rationale |= shouldShowRequestPermissionRationale(perm);
+        if (askedBefore && !rationale) {
+            Ui.toast(this, L.s(R.string.perm_in_settings));
+            openAppSettings();
+            return;
+        }
+        sp.edit().putBoolean("asked:" + perms[0], true).apply();
+        permsDone = done;
+        requestPermissions(perms, REQ_PERMS);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERMS && permsDone != null) {
+            Runnable r = permsDone;
+            permsDone = null;
+            r.run();
+        }
+    }
+
+    /** This app's page in system Settings (permissions). */
+    protected void openAppSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+            } catch (Exception ignored) { }
+        }
+    }
+
     protected Engine engine() {
         return LocalSendApp.getEngine();
     }
@@ -154,7 +225,7 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
             Ui.pad(txt, 16, 0, 0, 0);
             txt.addView(Ui.oneLine(Ui.bold(this, r.senderName, 18, p.onSurface)));
             int n = r.files != null ? r.files.length() : 0;
-            txt.addView(Ui.body(this, "wants to send you " + n + (n == 1 ? " file" : " files")
+            txt.addView(Ui.body(this, L.n(R.plurals.wants_to_send, n)
                     + (r.totalSize > 0 ? " · " + Ui.size(r.totalSize) : "")));
             head.addView(txt, Ui.lp(0, Ui.WRAP, 1f));
             box.addView(head);
@@ -177,24 +248,24 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
                     list.addView(row);
                     shown++;
                 }
-                if (n > shown) list.addView(Ui.body(this, "+ " + (n - shown) + " more"));
+                if (n > shown) list.addView(Ui.body(this, L.n(R.plurals.n_more, n - shown)));
                 box.addView(list);
             }
             final Dialog[] d = new Dialog[1];
             LinearLayout outer = Ui.vbox(this);
             outer.addView(box);
             outer.addView(Ui.buttonRow(this,
-                    Ui.button(this, "Decline", Ui.BTN_TEXT, v -> {
+                    Ui.button(this, L.s(R.string.decline), Ui.BTN_TEXT, v -> {
                         requestDialogs.remove(r.id);
                         d[0].dismiss();
                         Hub.get().decline(r);
                     }),
-                    Ui.button(this, "Accept", Ui.BTN_FILLED, v -> {
+                    Ui.button(this, L.s(R.string.accept), Ui.BTN_FILLED, v -> {
                         requestDialogs.remove(r.id);
                         d[0].dismiss();
                         Hub.get().accept(r);
                     })));
-            d[0] = Ui.sheet(this, "Incoming transfer", outer);
+            d[0] = Ui.sheet(this, L.s(R.string.incoming_transfer), outer);
             d[0].setCanceledOnTouchOutside(false);
             d[0].setCancelable(false);
             d[0].show();
@@ -241,7 +312,7 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
                     android.widget.ProgressBar pb = new android.widget.ProgressBar(BaseActivity.this);
                     row.addView(pb, Ui.lp(Ui.dp(BaseActivity.this, 24), Ui.dp(BaseActivity.this, 24)));
                     TextView t = Ui.body(BaseActivity.this,
-                            "Looking for devices… Open LocalSend on the other device and connect both to the same network.");
+                            L.s(R.string.looking_for_devices));
                     Ui.pad(t, 16, 0, 0, 0);
                     row.addView(t, Ui.lp(0, Ui.WRAP, 1f));
                     list.addView(row);
@@ -257,7 +328,7 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
                 for (MessageStore.Conversation c : Hub.get().store.list()) {
                     if (seen.contains(c.key) || c.ip == null) continue;
                     if (!header) {
-                        TextView h = Ui.bold(BaseActivity.this, "Recent", 14, p.primary);
+                        TextView h = Ui.bold(BaseActivity.this, L.s(R.string.recent), 14, p.primary);
                         Ui.pad(h, 24, 12, 24, 4);
                         list.addView(h);
                         header = true;
@@ -271,17 +342,26 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
             }
         };
         render.run();
-        box.addView(Ui.buttonRow(this,
-                Ui.button(this, "Enter address", Ui.BTN_TEXT, v -> {
-                    d[0].dismiss();
-                    askAddress(cb);
-                }),
-                Ui.button(this, "Scan again", Ui.BTN_TONAL, v -> {
-                    Engine e = engine();
-                    if (e != null) e.discover(3000);
-                    Ui.toast(this, "Scanning the network…");
-                })));
-        d[0] = Ui.sheet(this, "Send to", box);
+        LinearLayout ways = Ui.hbox(this);
+        Ui.pad(ways, 16, 8, 16, 0);
+        ways.addView(wayButton(R.drawable.ic_scan, L.s(R.string.scan_qr), v -> {
+            d[0].dismiss();
+            scanQr(cb);
+        }), Ui.lp(0, Ui.WRAP, 1f));
+        ways.addView(new View(this), Ui.lp(Ui.dp(this, 8), 1));
+        ways.addView(wayButton(R.drawable.ic_link, L.s(R.string.enter_address), v -> {
+            d[0].dismiss();
+            askAddress(cb);
+        }), Ui.lp(0, Ui.WRAP, 1f));
+        ways.addView(new View(this), Ui.lp(Ui.dp(this, 8), 1));
+        ways.addView(wayButton(R.drawable.ic_refresh, L.s(R.string.scan_again), v -> {
+            Engine e = engine();
+            if (e != null) e.discover(3000);
+            Ui.toast(this, L.s(R.string.scanning_network));
+        }), Ui.lp(0, Ui.WRAP, 1f));
+        box.addView(ways);
+        box.addView(Ui.space(this, 12));
+        d[0] = Ui.sheet(this, L.s(R.string.send_to), box);
         final Hub.Observer o = events -> {
             if ((events & Hub.EV_DEVICES) != 0 && d[0].isShowing()) render.run();
         };
@@ -290,6 +370,21 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
         d[0].show();
         Engine e = engine();
         if (e != null && e.getDevices().isEmpty()) e.discover(2500);
+    }
+
+    /** Tonal tile with an icon over a label (device picker actions). */
+    private View wayButton(int icon, String label, View.OnClickListener l) {
+        LinearLayout b = Ui.vbox(this);
+        b.setGravity(Gravity.CENTER);
+        Ui.pad(b, 8, 12, 8, 12);
+        b.addView(Ui.icon(this, icon, p.onSecondaryContainer, 24));
+        TextView t = Ui.text(this, label, 13, p.onSecondaryContainer);
+        t.setGravity(Gravity.CENTER);
+        t.setMaxLines(2);
+        Ui.pad(t, 0, 6, 0, 0);
+        b.addView(t, Ui.lp(Ui.MATCH, Ui.WRAP));
+        Ui.clickable(b, p.secondaryContainer, 16, l);
+        return b;
     }
 
     protected View deviceRow(Models.DiscoveredDevice dev, boolean online, View.OnClickListener l) {
@@ -302,7 +397,7 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
         Ui.pad(txt, 16, 0, 0, 0);
         txt.addView(Ui.oneLine(Ui.text(this, dev.alias, 16, p.onSurface)));
         String sub = (dev.deviceModel != null && !dev.deviceModel.isEmpty() ? dev.deviceModel + " · " : "")
-                + dev.ip + (online ? "" : " · offline?");
+                + dev.ip + (online ? "" : " · " + L.s(R.string.maybe_offline));
         txt.addView(Ui.oneLine(Ui.text(this, sub, 13, p.onSurfaceVariant)));
         row.addView(txt, Ui.lp(0, Ui.WRAP, 1f));
         row.addView(Ui.icon(this, R.drawable.ic_chevron_right, p.onSurfaceVariant, 20));
@@ -312,34 +407,50 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
 
     /** "Send to address" like the official app: IP (and optional port). */
     protected void askAddress(final DeviceCallback cb) {
-        Ui.prompt(this, "Enter address", null, "192.168.1.20 or 192.168.1.20:53317",
+        Ui.prompt(this, L.s(R.string.enter_address), null, L.s(R.string.address_hint),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, null, null, text -> {
-                    String s = text.trim();
-                    if (s.isEmpty()) return;
-                    int port = Constants.PORT;
-                    int colon = s.lastIndexOf(':');
-                    if (colon > 0) {
-                        try {
-                            port = Integer.parseInt(s.substring(colon + 1));
-                        } catch (NumberFormatException ignored) { }
-                        s = s.substring(0, colon);
-                    }
-                    final Engine e = engine();
-                    if (e == null) {
-                        Ui.toast(this, "Not running yet");
-                        return;
-                    }
-                    Ui.toast(this, "Connecting to " + s + "…");
-                    final String ip = s;
-                    e.addDeviceByIp(ip, port, (device, error) -> runOnUiThread(() -> {
-                        if (isFinishing()) return;
-                        if (device != null) {
-                            cb.onDevice(device);
-                        } else {
-                            Ui.message(this, "Cannot reach " + ip, error != null ? error : "No answer");
-                        }
-                    }));
+                    if (!connectTo(text, cb)) Ui.toast(this, L.s(R.string.not_an_address));
                 });
+    }
+
+    /** Scans a QR code (this app's Receive page, or any code with an IP address). */
+    protected void scanQr(DeviceCallback cb) {
+        scanCallback = cb;
+        startActivityForResult(new Intent(this, ScanActivity.class), REQ_SCAN);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SCAN && resultCode == RESULT_OK && data != null && scanCallback != null) {
+            final String text = data.getStringExtra(ScanActivity.EXTRA_RESULT);
+            DeviceCallback cb = scanCallback;
+            scanCallback = null;
+            if (text == null || !connectTo(text, cb)) {
+                Ui.message(this, L.s(R.string.qr_not_localsend), text != null ? text : "");
+            }
+        }
+    }
+
+    /** Registers with the device at "ip[:port]" (or any text containing one). False if none found. */
+    protected boolean connectTo(String text, final DeviceCallback cb) {
+        final Models.Address a = Models.Address.parse(text);
+        if (a == null) return false;
+        final Engine e = engine();
+        if (e == null) {
+            Ui.toast(this, L.s(R.string.not_running_yet));
+            return true;
+        }
+        Ui.toast(this, L.s(R.string.connecting_to, a.ip));
+        e.addDeviceByIp(a.ip, a.port, (device, error) -> runOnUiThread(() -> {
+            if (isFinishing()) return;
+            if (device != null) {
+                cb.onDevice(device);
+            } else {
+                Ui.message(this, L.s(R.string.cannot_reach, a.ip), error != null ? error : L.s(R.string.no_answer));
+            }
+        }));
+        return true;
     }
 
     protected void openChat(String key) {

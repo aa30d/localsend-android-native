@@ -4,8 +4,9 @@ A lightweight **native Android client for the [LocalSend](https://localsend.org)
 ported from the [`localsend-cli`](https://github.com/Chordlini/localsend-cli) Python implementation.
 
 * **Runs on very old Android** — `minSdk 14` (Android 4.0), API compatibility enforced in CI via lint.
-* **Minimal dependencies** — no AndroidX, no support library, no HTTP/server libs. The only
-  library is BouncyCastle's pure-Java TLS stack, used on Android 4.x (see below) and shrunk by R8.
+* **Minimal dependencies** — no AndroidX, no support library, no HTTP/server libs. Only
+  BouncyCastle's pure-Java TLS stack (used on Android 4.x, see below) and ZXing core (QR decoding),
+  both shrunk by R8.
 * **Works with encryption on, even on Android 4.x** — Android < 5 has no AES-GCM and keeps
   TLS 1.2 off, so official LocalSend apps reject its handshakes. Below API 21 the app uses the
   bundled BouncyCastle TLS 1.2/1.3 stack (ECDHE + AES-GCM / ChaCha20) for both sending and
@@ -20,7 +21,14 @@ ported from the [`localsend-cli`](https://github.com/Chordlini/localsend-cli) Py
 * **Send anything** — apps, photos/videos/music, files, **whole folders** (sub-folders kept) and
   **text messages** (shown as text in the official apps); search in every tab.
 * **Receive by QR** — the Receive page shows this device's address as a QR code and as text;
-  *Send to address* on the other device connects even when multicast discovery is blocked.
+  the other device **scans it with the built-in QR scanner** (or uses *Send to address*), which
+  connects even when multicast discovery is blocked.
+* **Games with OBB data** — apps whose `Android/obb/<package>` folder holds files get an *OBB*
+  badge; the expansion files are sent along automatically and put back in place when the app is
+  installed from LocalSend Native.
+* **Translations** — English and Persian (فارسی) with a full right-to-left layout on Android 4.2+;
+  pick the language in *Settings* (or follow the system). Device names use the official app's
+  translated name lists.
 * **LocalSend look** — the official teal colour scheme, dark mode and Material You dynamic
   colour (Android 12+); device names from the official LocalSend name generator ("Smart Mango").
 * **Your save folder** — `Download/LocalSend` by default, or any folder (Android 5+ folder picker,

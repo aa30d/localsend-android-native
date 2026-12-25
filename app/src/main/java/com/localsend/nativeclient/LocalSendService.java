@@ -24,7 +24,7 @@ public final class LocalSendService extends Service implements LocalSendApp.Engi
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(
                     CHANNEL_ID, "LocalSend", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("LocalSend background transfer service");
+            ch.setDescription(L.s(R.string.service_description));
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.createNotificationChannel(ch);
         }
@@ -49,8 +49,8 @@ public final class LocalSendService extends Service implements LocalSendApp.Engi
 
             Engine engine = LocalSendApp.getEngine();
             String text = (engine != null && engine.isRunning())
-                    ? "Listening on port " + engine.getListenPort()
-                    : LocalSendApp.isStarting() ? "Starting…" : "Engine not running";
+                    ? L.s(R.string.listening_on_port, String.valueOf(engine.getListenPort()))
+                : LocalSendApp.isStarting() ? L.s(R.string.starting) : L.s(R.string.not_running);
 
             Notification.Builder b = new Notification.Builder(this)
                     .setContentTitle("LocalSend Native")

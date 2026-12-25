@@ -187,7 +187,7 @@ public final class Hub implements Engine.EngineListener {
                 syncFiles(m, t);
                 m.status = MessageStore.ST_DONE;
                 if (m.fileCount > 0 && m.files.size() < m.fileCount) {
-                    m.error = "Received " + m.files.size() + " of " + m.fileCount + " files";
+                    m.error = L.s(R.string.received_x_of_y, m.files.size(), m.fileCount);
                 }
             }
         }
@@ -282,7 +282,7 @@ public final class Hub implements Engine.EngineListener {
         Engine e = LocalSendApp.getEngine();
         if (e == null || !e.isRunning()) {
             m.status = MessageStore.ST_FAILED;
-            m.error = "LocalSend is not running yet. Try again in a moment.";
+            m.error = L.s(R.string.not_running_try_again);
             store.save();
             fire(EV_MESSAGES);
             return c;
@@ -296,7 +296,7 @@ public final class Hub implements Engine.EngineListener {
                 main.post(() -> {
                     if (m.cancelRequested) {
                         m.status = MessageStore.ST_CANCELLED;
-                    } else if (msg != null && msg.contains("declined")) {
+                    } else if (msg != null && msg.equals(L.s(R.string.err_declined))) {
                         m.status = MessageStore.ST_DECLINED;
                     } else {
                         m.status = MessageStore.ST_FAILED;
@@ -333,7 +333,7 @@ public final class Hub implements Engine.EngineListener {
                     } else {
                         m.status = MessageStore.ST_DONE;
                         m.bytesDone = m.totalSize;
-                        if (sent < total) m.error = "Sent " + sent + " of " + total + " files";
+                        if (sent < total) m.error = L.s(R.string.sent_x_of_y, sent, total);
                     }
                     store.save();
                     fire(EV_MESSAGES);
@@ -388,7 +388,7 @@ public final class Hub implements Engine.EngineListener {
         } else if (f.path != null) {
             File file = new File(f.path);
             if (!file.exists()) {
-                Ui.toast(a, "File no longer exists");
+                Ui.toast(a, L.s(R.string.file_gone));
                 return;
             }
             uri = FilesProvider.uriFor(a, file);
@@ -403,7 +403,7 @@ public final class Hub implements Engine.EngineListener {
         try {
             a.startActivity(Intent.createChooser(i, f.name));
         } catch (ActivityNotFoundException e) {
-            Ui.toast(a, "No app can open this file");
+            Ui.toast(a, L.s(R.string.no_app_to_open));
         }
     }
 
@@ -417,21 +417,75 @@ public final class Hub implements Engine.EngineListener {
             else if (f.uri != null) uris.add(Uri.parse(f.uri));
         }
         if (paths.isEmpty() && uris.isEmpty()) {
-            Ui.toast(a, "No APK files in this transfer");
+            Ui.toast(a, L.s(R.string.no_apks));
             return;
         }
         if (Build.VERSION.SDK_INT >= 26 && !ApkUtils.canInstallPackages(a)) {
-            Ui.toast(a, "Allow installing apps from LocalSend, then tap Install again");
+            Ui.toast(a, L.s(R.string.allow_installs_then));
             ApkUtils.openInstallSettings(a);
             return;
         }
-        Ui.toast(a, "Installing…");
+        // Expansion files (main.N.pkg.obb) received with the app go back to Android/obb/<pkg>/ first.
+        final List<MessageStore.FileRef> obbs = new ArrayList<>();
+        for (MessageStore.FileRef f : files) {
+            if (ApkUtils.obbPackage(f.name) != null && (f.path != null || f.uri != null)) obbs.add(f);
+        }
+        if (obbs.isEmpty()) {
+            installApks(a, paths, uris);
+            return;
+        }
+        Ui.toast(a, L.s(R.string.copying_obb));
+        new Thread(() -> {
+            StringBuilder errors = new StringBuilder();
+            for (MessageStore.FileRef f : obbs) {
+                File dest = new File(ApkUtils.obbDir(ApkUtils.obbPackage(f.name)), new File(f.name).getName());
+                try {
+                    copyObb(f, dest);
+                } catch (Exception e) {
+                    errors.append(dest.getAbsolutePath()).append(": ").append(Engine.describeError(e)).append('\n');
+                }
+            }
+            final String err = errors.toString().trim();
+            a.runOnUiThread(() -> {
+                if (!err.isEmpty() && !a.isFinishing()) Ui.message(a, L.s(R.string.obb_copy_failed), err);
+                installApks(a, paths, uris);
+            });
+        }, "obb-copy").start();
+    }
+
+    private void copyObb(MessageStore.FileRef f, File dest) throws java.io.IOException {
+        File dir = dest.getParentFile();
+        if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
+            throw new java.io.IOException("cannot create " + dir.getAbsolutePath());
+        }
+        java.io.InputStream in = f.path != null ? new java.io.FileInputStream(f.path)
+                : app.getContentResolver().openInputStream(Uri.parse(f.uri));
+        if (in == null) throw new java.io.IOException("no data");
+        File tmp = new File(dest.getAbsolutePath() + ".part");
+        try {
+            java.io.OutputStream out = new java.io.FileOutputStream(tmp);
+            try {
+                byte[] buf = new byte[256 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            } finally {
+                out.close();
+            }
+        } finally {
+            in.close();
+        }
+        if (dest.exists() && !dest.delete()) throw new java.io.IOException("cannot replace " + dest.getName());
+        if (!tmp.renameTo(dest)) throw new java.io.IOException("cannot rename " + tmp.getName());
+    }
+
+    private void installApks(final Activity a, List<File> paths, List<Uri> uris) {
+        Ui.toast(a, L.s(R.string.installing));
         ApkUtils.InstallResult cb = (success, message) -> a.runOnUiThread(() -> {
             if (success) {
                 Ui.toast(a, message != null && !message.isEmpty() && !"Success".equalsIgnoreCase(message)
-                        ? message : "App installed");
+                        ? message : L.s(R.string.app_installed));
             } else if (!a.isFinishing()) {
-                Ui.message(a, "Install failed", message != null ? message : "Unknown error");
+                Ui.message(a, L.s(R.string.install_failed), message != null ? message : L.s(R.string.unknown_error));
             }
         });
         if (!uris.isEmpty()) {

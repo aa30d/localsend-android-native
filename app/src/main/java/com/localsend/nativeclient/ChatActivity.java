@@ -78,8 +78,8 @@ public final class ChatActivity extends BaseActivity {
         adapter = new ChatAdapter();
         list.setAdapter(adapter);
         middle.addView(list);
-        emptyHint = emptyState(R.drawable.ic_send, "Say hello",
-                "Send files, apps, folders or a message to " + conv.alias + ".");
+        emptyHint = emptyState(R.drawable.ic_send, L.s(R.string.say_hello),
+                L.s(R.string.say_hello_text, conv.alias));
         middle.addView(emptyHint, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.CENTER));
         root.addView(middle, Ui.lp(Ui.MATCH, 0, 1f));
 
@@ -94,7 +94,7 @@ public final class ChatActivity extends BaseActivity {
             startActivity(i);
         });
         bar.addView(plus);
-        input = Ui.field(this, "Message");
+        input = Ui.field(this, L.s(R.string.message));
         input.setSingleLine(false);
         input.setMaxLines(4);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -158,7 +158,8 @@ public final class ChatActivity extends BaseActivity {
         boolean online = Hub.get().isOnline(conv);
         Models.DiscoveredDevice d = Hub.get().deviceFor(conv);
         String model = conv.deviceModel != null && !conv.deviceModel.isEmpty() ? conv.deviceModel + " · " : "";
-        subtitle.setText((online ? "Online · " : "Offline · ") + model + (d != null && d.ip != null ? d.ip : ""));
+        subtitle.setText(L.s(online ? R.string.online : R.string.offline) + " · " + model
+                + (d != null && d.ip != null ? "\u200E" + d.ip + "\u200E" : ""));
         subtitle.setTextColor(online ? p.primary : p.onSurfaceVariant);
     }
 
@@ -167,7 +168,7 @@ public final class ChatActivity extends BaseActivity {
         if (t.trim().isEmpty()) return;
         Models.DiscoveredDevice d = Hub.get().deviceFor(conv);
         if (d == null) {
-            Ui.toast(this, conv.alias + " is not reachable");
+            Ui.toast(this, L.s(R.string.not_reachable, conv.alias));
             return;
         }
         input.setText("");
@@ -221,7 +222,7 @@ public final class ChatActivity extends BaseActivity {
             b.addView(t);
         } else {
             int n = Math.max(m.files.size(), m.fileCount);
-            String head = n + (n == 1 ? " file" : " files") + (m.totalSize > 0 ? " · " + Ui.size(m.totalSize) : "");
+            String head = L.n(R.plurals.n_files, n) + (m.totalSize > 0 ? " · " + Ui.size(m.totalSize) : "");
             TextView h = Ui.text(this, head, 12, fg2);
             Ui.pad(h, 0, 0, 0, 4);
             b.addView(h);
@@ -229,7 +230,7 @@ public final class ChatActivity extends BaseActivity {
             int shown = all ? m.files.size() : COLLAPSED_FILES;
             for (int i = 0; i < shown; i++) b.addView(fileRow(m, m.files.get(i), fg, fg2, maxW));
             if (!all) {
-                TextView more = Ui.bold(this, "+ " + (m.files.size() - shown) + " more", 13, out ? p.onPrimary : p.primary);
+                TextView more = Ui.bold(this, L.n(R.plurals.n_more, m.files.size() - shown), 13, out ? p.onPrimary : p.primary);
                 Ui.pad(more, 0, 6, 0, 2);
                 more.setOnClickListener(v -> {
                     expanded.add(m.id);
@@ -238,7 +239,7 @@ public final class ChatActivity extends BaseActivity {
                 b.addView(more);
             }
             if (!out && m.files.isEmpty() && m.status == MessageStore.ST_ACTIVE) {
-                b.addView(Ui.text(this, "Receiving…", 14, fg));
+                b.addView(Ui.text(this, L.s(R.string.receiving), 14, fg));
             }
         }
 
@@ -252,14 +253,14 @@ public final class ChatActivity extends BaseActivity {
             blp.topMargin = Ui.dp(this, 8);
             b.addView(bar, blp);
             String st = m.status == MessageStore.ST_WAITING
-                    ? (m.text != null ? "Sending…" : "Waiting for " + conv.alias + " to accept…")
+                    ? (m.text != null ? L.s(R.string.sending) : L.s(R.string.waiting_accept, conv.alias))
                     : Ui.size(m.bytesDone) + " / " + Ui.size(m.totalSize)
                     + (m.bytesPerSecond > 0 ? " · " + Ui.size(m.bytesPerSecond) + "/s" : "");
             TextView pt = Ui.text(this, st, 12, fg2);
             Ui.pad(pt, 0, 4, 0, 0);
             b.addView(pt);
             if (out) {
-                TextView cancel = Ui.bold(this, "Cancel", 13, p.onPrimary);
+                TextView cancel = Ui.bold(this, L.s(R.string.cancel), 13, p.onPrimary);
                 Ui.pad(cancel, 0, 6, 0, 2);
                 cancel.setOnClickListener(v -> Hub.get().cancel(m));
                 b.addView(cancel);
@@ -271,7 +272,7 @@ public final class ChatActivity extends BaseActivity {
             int apks = 0;
             for (MessageStore.FileRef f : m.files) if (f.name.toLowerCase(java.util.Locale.US).endsWith(".apk")) apks++;
             if (apks > 0) {
-                TextView inst = Ui.button(this, apks > 1 ? "Install app (" + apks + " APKs)" : "Install app",
+                TextView inst = Ui.button(this, apks > 1 ? L.s(R.string.install_app_n, apks) : L.s(R.string.install_app),
                         Ui.BTN_FILLED, v -> Hub.get().install(this, m.files));
                 LinearLayout.LayoutParams il = Ui.lp(Ui.MATCH, Ui.WRAP);
                 il.topMargin = Ui.dp(this, 8);
@@ -287,11 +288,11 @@ public final class ChatActivity extends BaseActivity {
         int statusColor = fg2;
         switch (m.status) {
             case MessageStore.ST_FAILED:
-                status = "Failed" + (m.error != null ? " · details" : "");
+                status = L.s(R.string.failed) + (m.error != null ? " · " + L.s(R.string.details) : "");
                 statusColor = out ? p.onPrimary : p.error;
                 break;
-            case MessageStore.ST_DECLINED: status = "Declined"; break;
-            case MessageStore.ST_CANCELLED: status = "Cancelled"; break;
+            case MessageStore.ST_DECLINED: status = L.s(R.string.declined); break;
+            case MessageStore.ST_CANCELLED: status = L.s(R.string.cancelled); break;
             case MessageStore.ST_DONE:
                 if (m.error != null) status = m.error;
                 break;
@@ -300,7 +301,7 @@ public final class ChatActivity extends BaseActivity {
         if (status != null) {
             TextView stv = Ui.text(this, status + "  ", 12, statusColor);
             if (m.error != null) {
-                stv.setOnClickListener(v -> Ui.message(this, "Transfer problem", m.error));
+                stv.setOnClickListener(v -> Ui.message(this, L.s(R.string.transfer_problem), m.error));
             }
             foot.addView(stv);
         }
@@ -308,7 +309,7 @@ public final class ChatActivity extends BaseActivity {
         if (out && m.status == MessageStore.ST_DONE) {
             android.widget.ImageView ok = Ui.icon(this, R.drawable.ic_check, fg2, 14);
             LinearLayout.LayoutParams ol = Ui.lp(Ui.dp(this, 14), Ui.dp(this, 14));
-            ol.leftMargin = Ui.dp(this, 4);
+            Ui.marginStart(ol, Ui.dp(this, 4));
             foot.addView(ok, ol);
         }
         b.addView(foot, Ui.lp(Ui.MATCH, Ui.WRAP));
@@ -329,7 +330,7 @@ public final class ChatActivity extends BaseActivity {
         TextView name = Ui.oneLine(Ui.text(this, f.name, 14, fg));
         name.setMaxWidth(maxW - Ui.dp(this, 80));
         t.addView(name);
-        String sub = f.kind == FileKinds.FOLDER ? "Folder" : f.size >= 0 ? Ui.size(f.size) : "";
+        String sub = f.kind == FileKinds.FOLDER ? L.s(R.string.kind_folder) : f.size >= 0 ? Ui.size(f.size) : "";
         if (!sub.isEmpty()) t.addView(Ui.text(this, sub, 12, fg2));
         r.addView(t, Ui.lp(Ui.WRAP, Ui.WRAP));
         if (f.isSaved()) {

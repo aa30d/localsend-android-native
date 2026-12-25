@@ -42,6 +42,7 @@ public final class Models {
         public String uri;         // TYPE_URI
         public long size = -1;     // TYPE_URI: OpenableColumns.SIZE, -1 if unknown
         public String mime;        // TYPE_URI: from ContentResolver, may be null
+        public long obbSize;       // TYPE_APP: bytes of OBB files sent along (0 = none)
 
         public OutboxItem(int type, String path, String packageName, String label) {
             this.type = type;
@@ -59,7 +60,7 @@ public final class Models {
         }
 
         public static OutboxItem forText(String text) {
-            OutboxItem o = new OutboxItem(TYPE_TEXT, null, null, "Text");
+            OutboxItem o = new OutboxItem(TYPE_TEXT, null, null, L.s(R.string.kind_text));
             o.text = text;
             o.mime = "text/plain";
             return o;
@@ -135,6 +136,9 @@ public final class Models {
         public long size;
         public boolean split;
         public boolean system;
+        /** Expansion files in Android/obb/<package> (sent along with the APKs). */
+        public long obbSize;
+        public int obbCount;
     }
 
     /** A single received file. */
@@ -176,6 +180,35 @@ public final class Models {
         public final CountDownLatch latch = new CountDownLatch(1);
         public final AtomicBoolean decided = new AtomicBoolean(false);
         public volatile boolean accepted;
+    }
+
+    /** "192.168.1.5", "192.168.1.5:53317" or any text containing such an address (QR codes, URLs). */
+    public static final class Address {
+        public final String ip;
+        public final int port;
+
+        Address(String ip, int port) {
+            this.ip = ip;
+            this.port = port;
+        }
+
+        private static final java.util.regex.Pattern IPV4 = java.util.regex.Pattern.compile(
+                "(?<![\\d.])((?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3})"
+                        + "(?::(\\d{1,5}))?(?![\\d.]*\\d)");
+
+        public static Address parse(String text) {
+            if (text == null) return null;
+            java.util.regex.Matcher m = IPV4.matcher(text.trim());
+            if (!m.find()) return null;
+            int port = Constants.PORT;
+            if (m.group(2) != null) {
+                try {
+                    int p = Integer.parseInt(m.group(2));
+                    if (p > 0 && p < 65536) port = p;
+                } catch (NumberFormatException ignored) { }
+            }
+            return new Address(m.group(1), port);
+        }
     }
 
     private Models() {}

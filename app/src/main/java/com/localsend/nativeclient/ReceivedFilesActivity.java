@@ -36,7 +36,7 @@ public final class ReceivedFilesActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         LinearLayout root = root();
-        root.addView(topBar("Received files", true));
+        root.addView(topBar(L.s(R.string.received_files), true));
 
         locationText = Ui.oneLine(Ui.text(this, "", 12, p.onSurfaceVariant));
         Ui.pad(locationText, 20, 0, 20, 8);
@@ -59,8 +59,8 @@ public final class ReceivedFilesActivity extends BaseActivity {
         adapter = new RowAdapter();
         list.setAdapter(adapter);
         body.addView(list);
-        empty = emptyState(R.drawable.ic_inbox, "Nothing received yet",
-                "Files that other devices send you appear here, sorted by type.");
+        empty = emptyState(R.drawable.ic_inbox, L.s(R.string.nothing_received),
+                L.s(R.string.nothing_received_text));
         body.addView(empty, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.CENTER));
         root.addView(body, Ui.lp(Ui.MATCH, 0, 1f));
         setContentView(root);
@@ -70,7 +70,7 @@ public final class ReceivedFilesActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        locationText.setText("Saving to " + LocalSendApp.describeSaveLocation());
+        locationText.setText(L.s(R.string.saving_to, LocalSendApp.describeSaveLocation()));
     }
 
     @Override
@@ -88,7 +88,7 @@ public final class ReceivedFilesActivity extends BaseActivity {
         if (filter != ALL && counts[filter] == 0) filter = ALL;
 
         chips.removeAllViews();
-        chips.addView(chip("All · " + all.size(), ALL));
+        chips.addView(chip(L.s(R.string.filter_all) + " · " + all.size(), ALL));
         for (int k = 0; k < FileKinds.COUNT; k++) {
             if (counts[k] > 0) chips.addView(chip(FileKinds.label(k) + " · " + counts[k], k));
         }
@@ -122,7 +122,7 @@ public final class ReceivedFilesActivity extends BaseActivity {
             list.setSelection(0);
         });
         LinearLayout.LayoutParams l = Ui.lp(Ui.WRAP, Ui.WRAP);
-        l.rightMargin = Ui.dp(this, 8);
+        Ui.marginEnd(l, Ui.dp(this, 8));
         t.setLayoutParams(l);
         return t;
     }
@@ -172,8 +172,8 @@ public final class ReceivedFilesActivity extends BaseActivity {
         final MessageStore.FileRef f = e.file;
         final boolean apk = f.kind == FileKinds.APK;
         String[] labels = apk
-                ? new String[]{"Install", "Show in conversation", "Delete"}
-                : new String[]{"Open", "Show in conversation", "Delete"};
+                ? new String[]{L.s(R.string.install), L.s(R.string.show_in_chat), L.s(R.string.delete)}
+                : new String[]{L.s(R.string.open), L.s(R.string.show_in_chat), L.s(R.string.delete)};
         Ui.choose(this, f.name, labels, -1, which -> {
             if (which == 0) {
                 if (apk && e.message != null) installTogether(e);
@@ -181,7 +181,7 @@ public final class ReceivedFilesActivity extends BaseActivity {
             } else if (which == 1) {
                 openChat(e.conversationKey);
             } else if (which == 2) {
-                Ui.confirm(this, "Delete file?", f.name + " will be deleted from this device.", "Delete", () -> delete(f));
+                Ui.confirm(this, L.s(R.string.delete_file), L.s(R.string.delete_file_text, f.name), L.s(R.string.delete), () -> delete(f));
             }
         });
     }
@@ -190,7 +190,8 @@ public final class ReceivedFilesActivity extends BaseActivity {
     private void installTogether(MessageStore.ReceivedEntry e) {
         List<MessageStore.FileRef> apks = new ArrayList<>();
         for (MessageStore.FileRef x : e.message.files) {
-            if (x.isSaved() && x.name.toLowerCase(java.util.Locale.US).endsWith(".apk")) apks.add(x);
+            if (x.isSaved() && (x.name.toLowerCase(java.util.Locale.US).endsWith(".apk")
+                    || ApkUtils.obbPackage(x.name) != null)) apks.add(x);
         }
         if (apks.isEmpty()) apks.add(e.file);
         Hub.get().install(this, apks);
