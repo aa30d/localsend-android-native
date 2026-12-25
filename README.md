@@ -15,6 +15,17 @@ ported from the [`localsend-cli`](https://github.com/Chordlini/localsend-cli) Py
 * **Send & receive** any files over the local network via UDP multicast discovery + HTTPS.
 * **Share Android apps** — pick any installed app and send its **APK (including split APKs)** to another device.
 * **Install split APKs** — received split app bundles are installed via the `PackageInstaller` session API.
+* **Chat-style UI** — every device is a conversation with file/text bubbles, live progress,
+  cancel, open and install. Home has big *Send* / *Receive* buttons and quick actions.
+* **Send anything** — apps, photos/videos/music, files, **whole folders** (sub-folders kept) and
+  **text messages** (shown as text in the official apps); search in every tab.
+* **Receive by QR** — the Receive page shows this device's address as a QR code and as text;
+  *Send to address* on the other device connects even when multicast discovery is blocked.
+* **LocalSend look** — the official teal colour scheme, dark mode and Material You dynamic
+  colour (Android 12+); device names from the official LocalSend name generator ("Smart Mango").
+* **Your save folder** — `Download/LocalSend` by default, or any folder (Android 5+ folder picker,
+  or a path); received files can be sorted into sub-folders by type and are listed by type in
+  *Received files*.
 
 ## How it works
 
@@ -53,17 +64,19 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 ## Usage
 
-1. Open the app (it starts the LocalSend engine automatically and shows a persistent notification).
-2. **Send** tab: tap *Add files* or *Add apps* (or share files into the app from any other app),
-   then tap a discovered device to send. Picked files are streamed directly from their
-   source, nothing is copied first.
-3. **Receive** tab: keep *Auto-accept* on (default) and other devices can push files to you.
-   Received files land in the public **`Download/LocalSend/`** folder (Android 6–10 ask for the
-   storage permission once; if it is denied, files go to the app's private folder instead).
-4. **Apps** tab: select one or more installed apps and *Send selected to device*.
-   When a transfer contains split APKs, use *Install APK(s)* to install the bundle.
-5. On Android 8+ you must allow *Install unknown apps* for this app (button on the Receive tab)
-   before installing received APKs.
+1. Open the app — it starts the LocalSend engine (persistent notification) and stops it, freeing
+   the port, when you leave the app.
+2. **Send**: pick apps, media, files/folders or type a text (or *Share* into the app from any
+   other app), tap *Send* and choose a device — or *Enter address* (`192.168.1.5` or
+   `192.168.1.5:53317`). The transfer opens as a chat with progress and speed.
+3. **Receive**: other devices see you by name; the page shows your address and a QR code.
+   With *Accept automatically* off you are asked for every transfer. Without Wi-Fi, turn on the
+   hotspot and connect the other device to it — no internet needed.
+4. **History**: all conversations; long-press to delete. *Received files* lists everything by type.
+5. **Settings**: device name (with the official random generator), save folder, sort by type,
+   auto-accept, install permission, theme (system/light/dark), dynamic colour, network info.
+6. Received apps (including split APKs) get an *Install app* button in the chat. On Android 8+
+   allow *Install unknown apps* for this app first (Settings → Receive).
 
 ## Project layout
 
@@ -77,7 +90,16 @@ app/src/main/java/com/localsend/nativeclient/
   ApkUtils.java      # list/share installed apps, install split APKs
   LocalSendApp.java  # application + engine owner
   LocalSendService.java # foreground service (keeps engine alive)
-  MainActivity.java  # UI (Send / Receive / Apps / Settings)
+  Hub.java           # engine events -> conversations, sending, installs
+  MessageStore.java  # conversation history (JSON in app storage)
+  BaseActivity.java  # theme, incoming-request sheet, device picker
+  MainActivity.java  # Home / History / Settings
+  SendActivity.java  # select apps, media, files, folders, text (+ search)
+  ReceiveActivity.java # address + QR code, waiting / progress, offline help
+  ChatActivity.java  # one conversation
+  ReceivedFilesActivity.java # received files by type
+  Ui.java, Palette.java # code-only widget toolkit, Material 3 colours (teal / dynamic)
+  QrCode.java, AliasGenerator.java, FileKinds.java, SafStorage.java, FilesProvider.java
 ```
 
 ## License

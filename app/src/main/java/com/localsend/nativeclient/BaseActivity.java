@@ -28,6 +28,8 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
     private String paletteKey;
     private boolean resumed;
     private static final Set<String> shownRequests = new HashSet<>();
+    /** Request sheets open on this screen (request id -> dialog), handed over on pause. */
+    private final java.util.Map<String, Dialog> requestDialogs = new java.util.HashMap<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,6 +76,12 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
         resumed = false;
         LocalSendApp.removeEngineStateListener(this);
         Hub.get().removeObserver(this);
+        // Undecided requests move to whichever screen comes next.
+        for (java.util.Map.Entry<String, Dialog> e : new ArrayList<>(requestDialogs.entrySet())) {
+            shownRequests.remove(e.getKey());
+            if (e.getValue().isShowing()) e.getValue().dismiss();
+        }
+        requestDialogs.clear();
     }
 
     private void startEngineService() {
@@ -177,21 +185,28 @@ public abstract class BaseActivity extends Activity implements Hub.Observer, Loc
             outer.addView(box);
             outer.addView(Ui.buttonRow(this,
                     Ui.button(this, "Decline", Ui.BTN_TEXT, v -> {
+                        requestDialogs.remove(r.id);
                         d[0].dismiss();
                         Hub.get().decline(r);
                     }),
                     Ui.button(this, "Accept", Ui.BTN_FILLED, v -> {
+                        requestDialogs.remove(r.id);
                         d[0].dismiss();
                         Hub.get().accept(r);
                     })));
             d[0] = Ui.sheet(this, "Incoming transfer", outer);
             d[0].setCanceledOnTouchOutside(false);
+            d[0].setCancelable(false);
             d[0].show();
+            requestDialogs.put(r.id, d[0]);
             // Close the dialog if the request expires or is handled elsewhere.
             final Hub.Observer watcher = new Hub.Observer() {
                 @Override
                 public void onHub(int events) {
-                    if (!Hub.get().pending.contains(r) && d[0].isShowing()) d[0].dismiss();
+                    if (!Hub.get().pending.contains(r) && d[0].isShowing()) {
+                        requestDialogs.remove(r.id);
+                        d[0].dismiss();
+                    }
                 }
             };
             Hub.get().addObserver(watcher);
