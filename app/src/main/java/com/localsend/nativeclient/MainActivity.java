@@ -65,6 +65,57 @@ public final class MainActivity extends BaseActivity {
         if (getIntent() != null && getIntent().getBooleanExtra("selftest_tls", false)) {
             SelfTest.runAsync(getApplicationContext());
         }
+        if (savedInstanceState == null && getIntent() != null && getIntent().getBooleanExtra("smoke_ui", false)) {
+            smokeUi();
+        }
+    }
+
+    /**
+     * CI only (adb: --ez smoke_ui true): opens every screen and tab once so the emulator job
+     * catches crashes and verify errors on old Android versions. Logs "LSmoke: UI OK" at the end.
+     */
+    private void smokeUi() {
+        final android.os.Handler h = new android.os.Handler();
+        MessageStore.Conversation c = Hub.get().store.forPeer("smoke-test", "Smoke Test", "desktop", "CI",
+                "127.0.0.1", Constants.PORT, "https");
+        if (c.messages.isEmpty()) {
+            MessageStore.Message t = new MessageStore.Message();
+            t.id = "smoke1";
+            t.time = System.currentTimeMillis();
+            t.text = "Hello https://localsend.org";
+            Hub.get().store.add(c, t);
+            MessageStore.Message f = new MessageStore.Message();
+            f.id = "smoke2";
+            f.outgoing = true;
+            f.time = System.currentTimeMillis();
+            f.status = MessageStore.ST_ACTIVE;
+            f.totalSize = 2048;
+            f.bytesDone = 512;
+            MessageStore.FileRef r = new MessageStore.FileRef();
+            r.name = "base.apk";
+            r.size = 2048;
+            r.kind = FileKinds.APK;
+            f.files.add(r);
+            f.fileCount = 1;
+            Hub.get().store.add(c, f);
+        }
+        final Runnable[] steps = {
+            () -> showTab(TAB_HISTORY),
+            () -> showTab(TAB_SETTINGS),
+            () -> showTab(TAB_HOME),
+            () -> startActivity(new Intent(this, SendActivity.class).putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_APPS)),
+            () -> startActivity(new Intent(this, SendActivity.class).putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_MEDIA)),
+            () -> startActivity(new Intent(this, SendActivity.class).putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_FILES)),
+            () -> startActivity(new Intent(this, SendActivity.class).putExtra(SendActivity.EXTRA_TEXT, "smoke")),
+            () -> startActivity(new Intent(this, ReceiveActivity.class)),
+            () -> startActivity(new Intent(this, ReceivedFilesActivity.class)),
+            () -> startActivity(new Intent(this, ChatActivity.class).putExtra(ChatActivity.EXTRA_KEY, "smoke-test")),
+            () -> {
+                Hub.get().deleteConversation("smoke-test");
+                android.util.Log.i("LSmoke", "UI OK");
+            },
+        };
+        for (int i = 0; i < steps.length; i++) h.postDelayed(steps[i], 2500L * (i + 1));
     }
 
     @Override
