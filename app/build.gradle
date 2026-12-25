@@ -9,8 +9,8 @@ android {
         applicationId "com.localsend.nativeclient"
         minSdkVersion 14
         targetSdkVersion 33
-        versionCode 4
-        versionName "2.2"
+        versionCode 5
+        versionName "2.2.1"
         // No native code; keep the build fast and small.
         vectorDrawables.useSupportLibrary = false
     }
