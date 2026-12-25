@@ -587,7 +587,8 @@ public final class Engine {
         if (r.certFingerprint != null && r.certFingerprint.equals(fingerprint)) return; // ourselves
         try {
             if (!info.has("port")) info.put("port", port);
-            if (!info.has("protocol")) info.put("protocol", proto);
+            // The protocol that actually answered, not what the body claims.
+            info.put("protocol", proto);
         } catch (JSONException ignored) { }
         addDevice(fp, ip, port, info);
     }
@@ -1276,9 +1277,16 @@ public final class Engine {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                String base = baseUrl(target.protocol, target.ip, target.port);
                 String sessionId = null;
                 boolean finished = false;
+                // Speak the protocol the receiver uses *now*: it may have switched encryption
+                // since we last saw it, and saved conversations remember the old one.
+                Result reach = resolveProtocol(target);
+                if (reach != null) {
+                    if (cb != null) cb.onError(L.s(R.string.cannot_reach, target.alias) + ": " + reach.body);
+                    return;
+                }
+                String base = baseUrl(target.protocol, target.ip, target.port);
                 try {
                     List<Models.FileSpec> specs = expand(items);
                     if (specs.isEmpty()) {
@@ -1567,6 +1575,34 @@ public final class Engine {
     private static String baseUrl(String protocol, String ip, int port) {
         String scheme = "http".equalsIgnoreCase(protocol) ? "http" : "https";
         return scheme + "://" + ip + ":" + port + Constants.API_V2;
+    }
+
+    /**
+     * Finds out whether the receiver currently runs HTTPS or plain HTTP with a /register call
+     * (its usual protocol first) and updates {@code t.protocol}. Returns null when it answered,
+     * or the failed result when it cannot be reached at all.
+     */
+    private Result resolveProtocol(Models.DiscoveredDevice t) {
+        String first = "http".equalsIgnoreCase(t.protocol) ? "http" : "https";
+        Result firstTry = null;
+        for (String p : new String[]{first, otherProtocol(first)}) {
+            Result r = postJson(baseUrl(p, t.ip, t.port) + "/register", buildDeviceInfo(false),
+                    Constants.CONNECT_TIMEOUT_MS, 8000, true);
+            if (firstTry == null) firstTry = r;
+            if (r.code == 200) {
+                if (!p.equalsIgnoreCase(t.protocol)) Log.i(TAG, t.ip + " uses " + p + " now");
+                t.protocol = p;
+                onRegisterResponse(t.ip, t.port, p, r, null); // refreshes the saved conversation too
+                return null;
+            }
+            if (r.code > 0) {
+                // It answered in this protocol (e.g. an old peer without /register): keep it.
+                t.protocol = p;
+                return null;
+            }
+            if (!r.wrongProtocol) break; // nothing there: no point trying the other protocol
+        }
+        return firstTry;
     }
 
     /** Client TLS (trust-all, presents our certificate); for the self-test. */
