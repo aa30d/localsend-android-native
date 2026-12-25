@@ -133,7 +133,7 @@ jobs:
 
   emulator-smoke:
     # Installs the built APK on an Android 4.3 (API 18) emulator and runs the on-device TLS
-    # self-test (bundled BouncyCastle stack, real receive server) plus a crash check.
+    # self-test (HTTPS with a client certificate against the real receive server) plus a crash check.
     name: Smoke test on Android 4.3 emulator
     needs: build
     runs-on: ubuntu-latest

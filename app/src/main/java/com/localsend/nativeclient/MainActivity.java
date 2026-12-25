@@ -318,7 +318,12 @@ public final class MainActivity extends BaseActivity {
 
         col.addView(Ui.space(this, 20));
         col.addView(Ui.oneLine(Ui.text(this, L.s(R.string.hi_name, LocalSendApp.getAlias()), 24, p.onSurface)));
-        col.addView(Ui.body(this, L.s(R.string.home_tagline)));
+                col.addView(Ui.body(this, L.s(R.string.home_tagline)));
+        View warn = oldTlsWarning();
+        if (warn != null) {
+            col.addView(Ui.space(this, 16));
+            col.addView(warn);
+        }
         col.addView(Ui.space(this, 28));
 
         LinearLayout big = Ui.hbox(this);
@@ -385,6 +390,33 @@ public final class MainActivity extends BaseActivity {
         return t;
     }
 
+    /** Android 4.x + encryption on: tell the user why transfers fail and offer the fix. */
+    private View oldTlsWarning() {
+        if (!TlsManager.oldTls() || !LocalSendApp.getEncryption()) return null;
+        LinearLayout card = Ui.vbox(this);
+        Ui.pad(card, 16, 14, 16, 10);
+        Ui.setBg(card, Ui.rounded(this, Palette.alpha(p.error, 28), 16));
+        LinearLayout head = Ui.hbox(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Ui.icon(this, R.drawable.ic_lock, p.error, 20));
+        TextView t = Ui.bold(this, L.s(R.string.encryption), 15, p.error);
+        Ui.pad(t, 10, 0, 0, 0);
+        head.addView(t, Ui.lp(0, Ui.WRAP, 1f));
+        card.addView(head);
+        TextView msg = Ui.text(this, L.s(R.string.old_tls_warning), 13, p.onSurface);
+        Ui.pad(msg, 0, 6, 0, 4);
+        card.addView(msg);
+        LinearLayout row = Ui.hbox(this);
+        row.setGravity(Gravity.END);
+        row.addView(Ui.button(this, L.s(R.string.turn_off_encryption), Ui.BTN_TEXT, v -> {
+            LocalSendApp.setEncryption(false);
+            Ui.toast(this, L.s(R.string.restarting));
+            showTab(TAB_HOME);
+        }));
+        card.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+        return card;
+    }
+
     private View bigAction(int icon, String label, String sub, int bg, int fg, View.OnClickListener l) {
         LinearLayout box = Ui.vbox(this);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -437,7 +469,7 @@ public final class MainActivity extends BaseActivity {
         Ui.setBg(homeStatusDot, Ui.oval(dot));
         homeFooter.setText((running ? L.s(R.string.visible_as, LocalSendApp.getAlias(),
                 "\u200E" + e.getLocalIp() + ":" + e.getListenPort() + "\u200E") + "\n" : "")
-                + L.s(R.string.works_offline));
+                + L.s(LocalSendApp.getEncryption() ? R.string.works_offline : R.string.works_offline_http));
 
         homeDevices.removeAllViews();
         List<Models.DiscoveredDevice> devs = Hub.get().devices();
@@ -653,20 +685,33 @@ public final class MainActivity extends BaseActivity {
             Ui.message(this, L.s(R.string.status), err != null ? L.s(R.string.could_not_start) + "\n" + err
                     : en != null && en.isRunning()
                     ? L.s(R.string.status_details, en.getLocalIp() + ":" + en.getListenPort(),
-                            "LocalSend v" + Constants.PROTOCOL_VERSION + " (HTTPS)", en.getFingerprint(),
+                                                        "LocalSend v" + Constants.PROTOCOL_VERSION + (en.isHttps() ? " (HTTPS)" : " (HTTP)"),
+                            en.getFingerprint(),
                             LocalSendApp.describeSaveLocation())
                     : L.s(R.string.starting));
         });
         statusSubtitle = (TextView) status.getTag();
         net.addView(status);
-        View enc = settingsRow(R.drawable.ic_lock, L.s(R.string.encryption),
-                L.s(R.string.encryption_sub) + (Engine.USE_LEGACY_TLS ? " · TLS 1.2/1.3 (BouncyCastle)" : ""),
-                null, v -> {
-                    Engine en = engine();
-                    if (en != null && en.getFingerprint() != null) Ui.copy(this, en.getFingerprint());
-                });
-        fingerprintSubtitle = (TextView) enc.getTag();
-        net.addView(enc);
+                final Ui.Toggle encT = new Ui.Toggle(this, LocalSendApp.getEncryption());
+        encT.setOnChange(() -> {
+            LocalSendApp.setEncryption(encT.isChecked());
+            Ui.toast(this, L.s(R.string.restarting));
+            showTab(TAB_SETTINGS);
+        });
+        net.addView(settingsRow(R.drawable.ic_lock, L.s(R.string.encryption),
+                L.s(LocalSendApp.getEncryption() ? R.string.encryption_sub : R.string.encryption_off_sub),
+                encT, v -> encT.performClick()));
+        if (TlsManager.oldTls() && LocalSendApp.getEncryption()) {
+            TextView w = Ui.text(this, L.s(R.string.old_tls_warning), 13, p.error);
+            Ui.pad(w, 60, 0, 16, 12);
+            net.addView(w);
+        }
+        View fpRow = settingsRow(R.drawable.ic_info, L.s(R.string.fingerprint), "", null, v -> {
+            Engine en = engine();
+            if (en != null && en.getFingerprint() != null) Ui.copy(this, en.getFingerprint());
+        });
+        fingerprintSubtitle = (TextView) fpRow.getTag();
+        net.addView(fpRow);
         net.addView(settingsRow(R.drawable.ic_refresh, L.s(R.string.restart_server), L.s(R.string.restart_server_sub), null, v -> {
             LocalSendApp.stopEngine();
             LocalSendApp.ensureEngine();

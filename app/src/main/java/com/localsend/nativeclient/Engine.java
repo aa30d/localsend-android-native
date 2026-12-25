@@ -114,12 +114,10 @@ public final class Engine {
 
     private java.net.ServerSocket serverSocket;
 
-    /**
-     * Android 4.x lacks AES-GCM / modern ECDHE and keeps TLS 1.2 off, so official LocalSend
-     * peers reject its handshakes. Below Lollipop we use the bundled BouncyCastle TLS stack.
-     */
-    static final boolean USE_LEGACY_TLS = Build.VERSION.SDK_INT < 21;
-    private LegacyTls legacyTls;
+    /** Encryption setting: HTTPS server (default) or plain HTTP, like the official app. */
+    private volatile boolean https = true;
+    /** Fingerprint of the last client certificate a sender presented (self-test only). */
+    static volatile String lastClientCertFingerprint;
     private int listenPort = -1;
     private Thread serverThread;
 
@@ -265,10 +263,7 @@ public final class Engine {
         try {
             tls = new TlsManager(appContext);
             fingerprint = tls.getFingerprint();
-            if (USE_LEGACY_TLS) {
-                DeviceIdentity id = DeviceIdentity.get(appContext);
-                legacyTls = new LegacyTls(id.privateKey, id.certificate);
-            }
+            https = LocalSendApp.getEncryption();
             alias = LocalSendApp.getAlias();
             saveDir = LocalSendApp.getSaveDir();
             if (saveDir != null) saveDir.mkdirs();
@@ -326,8 +321,8 @@ public final class Engine {
         for (int p : new int[]{Constants.PORT, Constants.PORT + 1, Constants.PORT + 2, Constants.PORT + 3}) {
             try {
                 java.net.ServerSocket ss;
-                if (legacyTls != null) {
-                    // Plain TCP; the TLS handshake is done by BouncyCastle per connection.
+                if (!https) {
+                    // Encryption off: plain HTTP, announced as "protocol": "http".
                     ss = new java.net.ServerSocket();
                     ss.setReuseAddress(true);
                     ss.bind(new InetSocketAddress(p));
@@ -335,6 +330,8 @@ public final class Engine {
                     SSLServerSocket sss = (SSLServerSocket) ssf.createServerSocket(p);
                     sss.setReuseAddress(true);
                     TlsManager.enableAllProtocols(sss);
+                    // Like the official app, ask senders for their certificate (optional).
+                    sss.setWantClientAuth(true);
                     ss = sss;
                 }
                 ss.setSoTimeout(0);
@@ -634,9 +631,14 @@ public final class Engine {
                             @Override
                             public void run() {
                                 if (!running) return;
-                                Result r = postJson(baseUrl("https", ip, Constants.PORT) + "/register",
+                                String proto = "https";
+                                Result r = postJson(baseUrl(proto, ip, Constants.PORT) + "/register",
                                         info, 800, 3000, true);
-                                if (r.code == 200) onRegisterResponse(ip, Constants.PORT, "https", r, null);
+                                if (r.code == -1 && r.wrongProtocol && running) {
+                                    proto = "http"; // peer has encryption turned off
+                                    r = postJson(baseUrl(proto, ip, Constants.PORT) + "/register", info, 800, 3000, true);
+                                }
+                                if (r.code == 200) onRegisterResponse(ip, Constants.PORT, proto, r, null);
                             }
                         });
                     }
@@ -702,22 +704,10 @@ public final class Engine {
         @Override
         public void run() {
             OutputStream out = null;
-            LegacyTls.Conn conn = null;
             try {
-                InputStream in;
-                if (legacyTls != null) {
-                    try {
-                        conn = legacyTls.accept(socket);
-                    } catch (Exception e) {
-                        Log.w(TAG, "TLS handshake from " + socket.getInetAddress() + " failed: " + e);
-                        return;
-                    }
-                    in = conn.in();
-                    out = new java.io.BufferedOutputStream(conn.out(), 16 * 1024);
-                } else {
-                    in = socket.getInputStream();
-                    out = socket.getOutputStream();
-                }
+                if (socket instanceof SSLSocket) rememberClientCert((SSLSocket) socket);
+                InputStream in = socket.getInputStream();
+                out = socket.getOutputStream();
                 HttpIo.Request req = HttpIo.read(in);
                 if (req == null) {
                     respondMessage(out, 400, "Bad request");
@@ -734,9 +724,19 @@ public final class Engine {
                 if (out != null) {
                     try { out.flush(); } catch (Exception ignored) { }
                 }
-                if (conn != null) conn.close();
                 try { socket.close(); } catch (Exception ignored) { }
             }
+        }
+    }
+
+    private static void rememberClientCert(SSLSocket s) {
+        try {
+            java.security.cert.Certificate[] c = s.getSession().getPeerCertificates();
+            if (c != null && c.length > 0) {
+                lastClientCertFingerprint = toHex(MessageDigest.getInstance("SHA-256").digest(c[0].getEncoded()));
+            }
+        } catch (Exception ignored) {
+            // No client certificate (older senders): fine, it is optional.
         }
     }
 
@@ -1317,6 +1317,18 @@ public final class Engine {
                     // The receiver may show an accept dialog: allow plenty of time.
                     Result resp = postJson(base + "/prepare-upload", body,
                             Constants.CONNECT_TIMEOUT_MS, 120000, false);
+                    if (resp.code == -1 && resp.wrongProtocol) {
+                        // The receiver may have switched encryption on/off since we last saw it.
+                        String other = otherProtocol(target.protocol);
+                        Result probe = postJson(baseUrl(other, target.ip, target.port) + "/register",
+                                buildDeviceInfo(false), Constants.CONNECT_TIMEOUT_MS, 5000, true);
+                        if (probe.code == 200) {
+                            Log.i(TAG, target.ip + " now uses " + other);
+                            target.protocol = other;
+                            base = baseUrl(other, target.ip, target.port);
+                            resp = postJson(base + "/prepare-upload", body, Constants.CONNECT_TIMEOUT_MS, 120000, false);
+                        }
+                    }
                     switch (resp.code) {
                         case 200:
                             break;
@@ -1520,22 +1532,6 @@ public final class Engine {
                     + "?sessionId=" + URLEncoder.encode(sessionId, "UTF-8")
                     + "&fileId=" + URLEncoder.encode(fileId, "UTF-8")
                     + "&token=" + URLEncoder.encode(token, "UTF-8");
-            if (useLegacyClient(url)) {
-                final InputStream src = openSpec(fs);
-                final long size = fs.size;
-                try {
-                    SimpleHttpClient.Response r = SimpleHttpClient.request("POST", url, fs.mime, size,
-                            new SimpleHttpClient.Body() {
-                                @Override
-                                public void writeTo(OutputStream out) throws IOException {
-                                    copy(src, out, size, meter, cb);
-                                }
-                            }, Constants.CONNECT_TIMEOUT_MS, 120000, 1 << 20);
-                    return r.code;
-                } finally {
-                    try { src.close(); } catch (Exception ignored) { }
-                }
-            }
             con = open(url);
             con.setRequestMethod("POST");
             con.setConnectTimeout(Constants.CONNECT_TIMEOUT_MS);
@@ -1573,6 +1569,15 @@ public final class Engine {
         return scheme + "://" + ip + ":" + port + Constants.API_V2;
     }
 
+    /** Client TLS (trust-all, presents our certificate); for the self-test. */
+    javax.net.ssl.SSLSocketFactory clientSocketFactory() {
+        return tls != null ? tls.getClientSocketFactory() : null;
+    }
+
+    boolean isHttps() {
+        return https;
+    }
+
     private HttpURLConnection open(String url) throws IOException {
         HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
         if (con instanceof HttpsURLConnection) {
@@ -1589,23 +1594,6 @@ public final class Engine {
         Result r = new Result();
         HttpURLConnection con = null;
         try {
-            if (useLegacyClient(url)) {
-                final byte[] data = json == null ? new byte[0] : json.toString().getBytes(UTF8);
-                SimpleHttpClient.Response sr = SimpleHttpClient.request("POST", url,
-                        json != null ? "application/json" : null, data.length,
-                        new SimpleHttpClient.Body() {
-                            @Override
-                            public void writeTo(OutputStream out) throws IOException {
-                                out.write(data);
-                            }
-                        }, connectTimeout, readTimeout, 4 << 20);
-                r.code = sr.code;
-                r.body = sr.bodyText();
-                if (sr.peerCertificate != null) {
-                    r.certFingerprint = toHex(MessageDigest.getInstance("SHA-256").digest(sr.peerCertificate));
-                }
-                return r;
-            }
             con = open(url);
             con.setRequestMethod("POST");
             con.setConnectTimeout(connectTimeout);
@@ -1615,6 +1603,7 @@ public final class Engine {
             setFixedLength(con, data.length);
             con.setDoOutput(true);
             OutputStream os = con.getOutputStream();
+            r.connected = true; // TCP connect and TLS handshake done
             os.write(data);
             os.flush();
             os.close();
@@ -1634,20 +1623,37 @@ public final class Engine {
             if (!quiet) Log.w(TAG, "POST " + url + " failed: " + e);
             r.code = -1;
             r.body = describeError(e);
+            r.wrongProtocol = looksLikeWrongProtocol(url, e, r.connected);
         } finally {
             if (con != null) con.disconnect();
         }
         return r;
     }
 
-    private boolean useLegacyClient(String url) {
-        return USE_LEGACY_TLS && url.regionMatches(true, 0, "https:", 0, 6);
-    }
-
     private static class Result {
         int code;
         String body;
         String certFingerprint;
+        boolean connected;
+        /** Something answered, but probably speaks the other protocol (HTTP vs HTTPS). */
+        boolean wrongProtocol;
+    }
+
+    /**
+     * A peer whose encryption setting changed: TLS against a plain HTTP server fails during
+     * the handshake, plain HTTP against a TLS server gets the connection dropped. Unreachable
+     * hosts (refused, no route, connect timeout) are not worth a second try.
+     */
+    private static boolean looksLikeWrongProtocol(String url, Exception e, boolean connected) {
+        if (e instanceof java.net.ConnectException || e instanceof java.net.NoRouteToHostException
+                || e instanceof java.net.UnknownHostException) return false;
+        boolean tlsUrl = url.regionMatches(true, 0, "https:", 0, 6);
+        if (tlsUrl) return !connected && !(e instanceof java.net.SocketTimeoutException);
+        return !(e instanceof java.net.SocketTimeoutException);
+    }
+
+    private static String otherProtocol(String protocol) {
+        return "http".equalsIgnoreCase(protocol) ? "https" : "http";
     }
 
     private static void setFixedLength(HttpURLConnection con, long size) throws IOException {
@@ -1671,7 +1677,7 @@ public final class Engine {
         info.put("deviceType", "mobile");
         info.put("fingerprint", fingerprint);
         info.put("port", listenPort > 0 ? listenPort : Constants.PORT);
-        info.put("protocol", "https");
+        info.put("protocol", https ? "https" : "http");
         info.put("download", false);
         if (announce) info.put("announce", true);
         } catch (JSONException e) {
@@ -1819,13 +1825,13 @@ public final class Engine {
         return sb.toString();
     }
 
-    /** True for system (javax.net.ssl) and BouncyCastle (org.bouncycastle.tls) TLS failures. */
+    /** True for TLS failures (javax.net.ssl and provider-specific SSL exceptions). */
     private static boolean isTlsError(Throwable e) {
         int depth = 0;
         for (Throwable t = e; t != null && depth < 8; t = t.getCause(), depth++) {
             if (t instanceof javax.net.ssl.SSLException) return true;
             String n = t.getClass().getName();
-            if (n.startsWith("org.bouncycastle.tls") || n.contains("SSL")) return true;
+            if (n.contains("SSL")) return true;
             if (t.getCause() == t) break;
         }
         return false;
