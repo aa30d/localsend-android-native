@@ -10,7 +10,6 @@ import android.util.Log;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
 
 /** Holds global configuration and owns the singleton {@link Engine}. */
 public final class LocalSendApp extends Application {
@@ -24,6 +23,11 @@ public final class LocalSendApp extends Application {
     private static File saveDir;
     private static Engine engine;
     private static boolean autoAccept = true;
+    private static int themeMode;
+    private static boolean dynamicColor = true;
+    private static boolean groupByType = true;
+    private static String saveTreeUri;
+    private static String customSavePath;
 
     @Override
     public void onCreate() {
@@ -33,9 +37,17 @@ public final class LocalSendApp extends Application {
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         alias = sp.getString("alias", null);
         if (alias == null || alias.trim().isEmpty()) {
-            alias = "Android-" + (1000 + new Random().nextInt(9000));
+            // Same style as the official app ("Clever Mango"); kept until the user changes it.
+            alias = AliasGenerator.generate();
+            sp.edit().putString("alias", alias).apply();
         }
         autoAccept = sp.getBoolean("autoAccept", true);
+        themeMode = sp.getInt("themeMode", Palette.MODE_SYSTEM);
+        dynamicColor = sp.getBoolean("dynamicColor", true);
+        groupByType = sp.getBoolean("groupByType", true);
+        saveTreeUri = sp.getString("saveTreeUri", null);
+        customSavePath = sp.getString("customSavePath", null);
+        Hub.init(this);
 
         saveDir = resolveSaveDir(this);
         // The engine is started by MainActivity (and stopped when the app is closed),
@@ -62,6 +74,98 @@ public final class LocalSendApp extends Application {
         if (engine != null) engine.setAutoAccept(v);
     }
 
+    private static SharedPreferences prefs() {
+        return app.getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
+    public static int getThemeMode() {
+        return themeMode;
+    }
+
+    public static void setThemeMode(int m) {
+        themeMode = m;
+        prefs().edit().putInt("themeMode", m).apply();
+    }
+
+    public static boolean getDynamicColor() {
+        return dynamicColor;
+    }
+
+    public static void setDynamicColor(boolean v) {
+        dynamicColor = v;
+        prefs().edit().putBoolean("dynamicColor", v).apply();
+    }
+
+    public static boolean getGroupByType() {
+        return groupByType;
+    }
+
+    public static void setGroupByType(boolean v) {
+        groupByType = v;
+        prefs().edit().putBoolean("groupByType", v).apply();
+        if (engine != null) engine.setGroupByType(v);
+    }
+
+    /** SAF folder chosen in Settings (Android 5.0+), or null. */
+    public static String getSaveTreeUri() {
+        return saveTreeUri;
+    }
+
+    public static void setSaveTreeUri(String uri) {
+        saveTreeUri = uri;
+        customSavePath = null;
+        prefs().edit().putString("saveTreeUri", uri).remove("customSavePath").apply();
+        if (engine != null) engine.setSaveTreeUri(uri);
+        refreshSaveDir();
+    }
+
+    public static String getCustomSavePath() {
+        return customSavePath;
+    }
+
+    /** A folder typed in by path; returns false (and changes nothing) if it isn't writable. */
+    public static boolean setCustomSavePath(String path) {
+        File dir = new File(path.trim());
+        if (!probeWritable(dir)) return false;
+        customSavePath = dir.getAbsolutePath();
+        saveTreeUri = null;
+        prefs().edit().putString("customSavePath", customSavePath).remove("saveTreeUri").apply();
+        if (engine != null) engine.setSaveTreeUri(null);
+        refreshSaveDir();
+        return true;
+    }
+
+    /** Back to Download/LocalSend. */
+    public static void resetSaveLocation() {
+        customSavePath = null;
+        saveTreeUri = null;
+        prefs().edit().remove("customSavePath").remove("saveTreeUri").apply();
+        if (engine != null) engine.setSaveTreeUri(null);
+        refreshSaveDir();
+    }
+
+    /** Where received files go, for display. */
+    public static String describeSaveLocation() {
+        if (saveTreeUri != null && android.os.Build.VERSION.SDK_INT >= 21) {
+            return SafStorage.describe(app, saveTreeUri);
+        }
+        return saveDir != null ? saveDir.getAbsolutePath() : "?";
+    }
+
+    private static boolean probeWritable(File dir) {
+        try {
+            dir.mkdirs();
+            File probe = new File(dir, ".localsend-write-test-" + android.os.Process.myPid());
+            java.io.FileOutputStream fo = new java.io.FileOutputStream(probe);
+            fo.close();
+            if (!probe.delete()) Log.w(TAG, "cannot delete " + probe);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, dir + " not writable: " + e.getMessage());
+            return false;
+        }
+    }
+
     /** Public Download/LocalSend (what users expect), if we can write there. */
     public static File publicSaveDir() {
         return new File(Environment.getExternalStoragePublicDirectory(
@@ -81,6 +185,7 @@ public final class LocalSendApp extends Application {
      * granted (10 also needs requestLegacyExternalStorage), and on 4.x/5.x by default.
      */
     static File resolveSaveDir(android.content.Context c) {
+        if (customSavePath != null && probeWritable(new File(customSavePath))) return new File(customSavePath);
         File pub = publicSaveDir();
         if (Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
             try {
@@ -157,6 +262,7 @@ public final class LocalSendApp extends Application {
                 for (EngineStateListener l : new ArrayList<>(stateListeners)) {
                     l.onEngineStateChanged();
                 }
+                Hub.get().engineChanged();
             }
         });
     }
@@ -180,6 +286,9 @@ public final class LocalSendApp extends Application {
                     e.setAlias(alias);
                     e.setSaveDir(saveDir);
                     e.setAutoAccept(autoAccept);
+                    e.setSaveTreeUri(saveTreeUri);
+                    e.setGroupByType(groupByType);
+                    e.setListener(Hub.get());
                     e.start();
                     synchronized (LocalSendApp.class) {
                         if (wanted) {

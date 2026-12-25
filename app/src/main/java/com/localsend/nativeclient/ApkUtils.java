@@ -122,6 +122,39 @@ public final class ApkUtils {
         }
     }
 
+    /** One APK to write into an install session. */
+    private interface Source {
+        long length();
+
+        InputStream open() throws java.io.IOException;
+    }
+
+    /** Installs APKs saved through the Storage Access Framework (Android 5.0+ only). */
+    public static void installUris(final Context context, final List<Uri> uris, final InstallResult cb) {
+        if (Build.VERSION.SDK_INT < 21) {
+            if (cb != null) cb.onResult(false, "Needs Android 5.0+.");
+            return;
+        }
+        List<Source> sources = new ArrayList<>();
+        for (final Uri u : uris) {
+            sources.add(new Source() {
+                @Override
+                public long length() {
+                    long n = SafStorage.size(context, u.toString());
+                    return n > 0 ? n : -1;
+                }
+
+                @Override
+                public InputStream open() throws java.io.IOException {
+                    InputStream in = context.getContentResolver().openInputStream(u);
+                    if (in == null) throw new java.io.IOException("Cannot open " + u);
+                    return in;
+                }
+            });
+        }
+        installSession(context, sources, cb);
+    }
+
     /**
      * Install one or more APK files. When more than one is supplied (a split set),
      * they are committed together via the PackageInstaller session API so the system
@@ -139,6 +172,48 @@ public final class ApkUtils {
         }
 
         if (Build.VERSION.SDK_INT >= 21) {
+            List<Source> sources = new ArrayList<>();
+            for (final File f : apks) {
+                sources.add(new Source() {
+                    @Override
+                    public long length() {
+                        return f.length();
+                    }
+
+                    @Override
+                    public InputStream open() throws java.io.IOException {
+                        return new FileInputStream(f);
+                    }
+                });
+            }
+            installSession(context, sources, cb);
+        } else {
+            // API < 21: only single (base) APK, via the classic installer intent.
+            if (apks.size() > 1) {
+                if (cb != null) cb.onResult(false, "Split APKs need Android 5.0+.");
+                return;
+            }
+            try {
+                Intent i = new Intent(Intent.ACTION_INSTALL_PACKAGE);
+                i.setData(Uri.fromFile(apks.get(0)));
+                i.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(i);
+                if (cb != null) cb.onResult(true, "Install started.");
+            } catch (Exception e) {
+                if (cb != null) cb.onResult(false, e.getMessage());
+            }
+        }
+    }
+
+    /** PackageInstaller session: all APKs (base + splits) are committed together. */
+    @android.annotation.TargetApi(21)
+    private static void installSession(final Context context, final List<Source> apks, final InstallResult cb) {
+        if (!canInstallPackages(context)) {
+            if (cb != null) cb.onResult(false, "Install permission not granted.");
+            return;
+        }
+        {
             new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -153,10 +228,10 @@ public final class ApkUtils {
                         PackageInstaller.Session session = installer.openSession(sessionId);
 
                         int idx = 0;
-                        for (File apk : apks) {
+                        for (Source apk : apks) {
                             String name = (idx == 0) ? "base.apk" : ("split_" + idx + ".apk");
                             OutputStream os = session.openWrite(name, 0, apk.length());
-                            InputStream is = new FileInputStream(apk);
+                            InputStream is = apk.open();
                             byte[] buf = new byte[64 * 1024];
                             int n;
                             while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
@@ -173,6 +248,20 @@ public final class ApkUtils {
                                 int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS,
                                         PackageInstaller.STATUS_FAILURE);
                                 String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                                    // The system wants the user to confirm: show its dialog,
+                                    // the final result arrives as another broadcast.
+                                    Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
+                                    if (confirm != null) {
+                                        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                        try {
+                                            context.startActivity(confirm);
+                                            return;
+                                        } catch (Exception e) {
+                                            msg = "Cannot show the install dialog: " + e.getMessage();
+                                        }
+                                    }
+                                }
                                 if (cb != null) {
                                     cb.onResult(status == PackageInstaller.STATUS_SUCCESS,
                                             msg == null ? "" : msg);
@@ -198,29 +287,14 @@ public final class ApkUtils {
                     }
                 }
             }, "localsend-install").start();
-        } else {
-            // API < 21: only single (base) APK, via the classic installer intent.
-            if (apks.size() > 1) {
-                if (cb != null) cb.onResult(false, "Split APKs need Android 5.0+.");
-                return;
-            }
-            try {
-                Intent i = new Intent(Intent.ACTION_INSTALL_PACKAGE);
-                i.setData(Uri.fromFile(apks.get(0)));
-                i.putExtra(Intent.EXTRA_RETURN_RESULT, true);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(i);
-                if (cb != null) cb.onResult(true, "Install started.");
-            } catch (Exception e) {
-                if (cb != null) cb.onResult(false, e.getMessage());
-            }
         }
     }
 
     private static int PendingIntentFlag() {
-        if (Build.VERSION.SDK_INT >= 23) {
+        // Must be mutable: the installer fills in EXTRA_STATUS / EXTRA_INTENT.
+        if (Build.VERSION.SDK_INT >= 31) {
             return android.app.PendingIntent.FLAG_UPDATE_CURRENT
-                    | android.app.PendingIntent.FLAG_IMMUTABLE;
+                    | android.app.PendingIntent.FLAG_MUTABLE;
         }
         return android.app.PendingIntent.FLAG_UPDATE_CURRENT;
     }

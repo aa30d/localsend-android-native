@@ -1,12 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Holo-based theme keeps the app dependency-free and runnable on Android 4.0+. -->
-    <style name="AppTheme" parent="android:Theme.Holo.Light">
-        <item name="android:windowNoTitle">false</item>
-        <item name="android:actionBarStyle">@style/AppActionBar</item>
+    <!--
+        The screens are drawn in code from Palette (LocalSend teal, Material 3 roles). These themes
+        only provide window flags and the accent of framework widgets (text cursor, dialogs).
+        Android 4.x: Holo, no support library.
+    -->
+    <style name="AppTheme" parent="android:Theme.Holo.Light.NoActionBar" />
+
+    <style name="AppTheme.Light" parent="android:Theme.Holo.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg_light</item>
     </style>
 
-    <style name="AppActionBar" parent="android:Widget.Holo.Light.ActionBar">
-        <item name="android:background">#1a73e8</item>
+    <style name="AppTheme.Dark" parent="android:Theme.Holo.NoActionBar">
+        <item name="android:windowBackground">@color/bg_dark</item>
     </style>
+
+    <!-- Dynamic colour needs Android 12; below that these equal the teal themes. -->
+    <style name="AppTheme.Light.Dynamic" parent="AppTheme.Light" />
+
+    <style name="AppTheme.Dark.Dynamic" parent="AppTheme.Dark" />
 </resources>

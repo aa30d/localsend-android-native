@@ -12,19 +12,25 @@ if ! out=$(adb install -r "$APK" 2>&1); then annotate error "adb install" "$out"
 echo "$out"
 if echo "$out" | grep -q Failure; then annotate error "adb install" "$out"; exit 1; fi
 adb logcat -c
-adb shell am start -n com.localsend.nativeclient/.MainActivity --ez selftest_tls true
-for i in $(seq 1 90); do
+adb shell am start -n com.localsend.nativeclient/.MainActivity --ez selftest_tls true --ez smoke_ui true
+for i in $(seq 1 120); do
   sleep 2
-  if adb logcat -d -s LSelfTest:* | grep -q "RESULT"; then break; fi
+  if adb logcat -d | grep -q "FATAL EXCEPTION"; then break; fi
+  if adb logcat -d -s LSelfTest:* | grep -q "RESULT" && adb logcat -d -s LSmoke:* | grep -q "UI OK"; then break; fi
 done
 sleep 3
 adb logcat -d > logcat.txt
-grep -E "LSelfTest|AndroidRuntime|LocalSendEngine|DeviceIdentity|dalvikvm.*(VFY|Could not find)" logcat.txt | tail -150 > summary.txt
+grep -E "LSelfTest|LSmoke|AndroidRuntime|LocalSendEngine|DeviceIdentity|dalvikvm.*(VFY|Could not find)" logcat.txt | tail -150 > summary.txt
 cat summary.txt
 if grep -q "FATAL EXCEPTION" logcat.txt; then
   annotate error "App crashed on Android $(adb shell getprop ro.build.version.release | tr -d '\r')" "$(grep -A40 'FATAL EXCEPTION' logcat.txt | head -60)"
   exit 1
 fi
+if ! grep -q "LSmoke.*UI OK" logcat.txt; then
+  annotate error "UI smoke test did not finish" "$(cat summary.txt)"
+  exit 1
+fi
+annotate notice "Android $(adb shell getprop ro.build.version.release | tr -d '\r') opened every screen without crashing" "UI OK"
 if grep -q "RESULT OK" logcat.txt; then
   annotate notice "Android $(adb shell getprop ro.build.version.release | tr -d '\r') TLS self-test passed" "$(grep 'RESULT OK' logcat.txt | head -1)"
   exit 0

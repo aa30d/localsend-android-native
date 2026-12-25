@@ -30,7 +30,12 @@ public final class Models {
         public static final int TYPE_APP = 1;
         /** A content:// (or file://) URI from the picker / share sheet; streamed, never copied. */
         public static final int TYPE_URI = 2;
+        /** A text message: sent like the official app (one text/plain file with preview). */
+        public static final int TYPE_TEXT = 3;
+        /** A whole folder: {@code path} (java.io.File) or {@code uri} (SAF tree, API 21+). */
+        public static final int TYPE_FOLDER = 4;
         public int type;
+        public String text;        // TYPE_TEXT
         public String path;        // TYPE_FILE
         public String packageName; // TYPE_APP
         public String label;       // display label (TYPE_URI: file name)
@@ -53,9 +58,38 @@ public final class Models {
             return o;
         }
 
+        public static OutboxItem forText(String text) {
+            OutboxItem o = new OutboxItem(TYPE_TEXT, null, null, "Text");
+            o.text = text;
+            o.mime = "text/plain";
+            return o;
+        }
+
+        public static OutboxItem forFolder(File dir) {
+            return new OutboxItem(TYPE_FOLDER, dir.getAbsolutePath(), null, dir.getName());
+        }
+
+        public static OutboxItem forFolderTree(String treeUri, String name) {
+            OutboxItem o = new OutboxItem(TYPE_FOLDER, null, null, name);
+            o.uri = treeUri;
+            return o;
+        }
+
+        /** Identity used to de-duplicate the selection. */
+        public String key() {
+            switch (type) {
+                case TYPE_APP: return "app:" + packageName;
+                case TYPE_URI: return "uri:" + uri;
+                case TYPE_TEXT: return "text:" + System.identityHashCode(this);
+                case TYPE_FOLDER: return "dir:" + (uri != null ? uri : path);
+                default: return "file:" + path;
+            }
+        }
+
         public String displayName() {
-            if (type == TYPE_APP) return "App: " + label;
-            if (type == TYPE_URI) return label;
+            if (type == TYPE_APP) return label;
+            if (type == TYPE_URI || type == TYPE_FOLDER) return label;
+            if (type == TYPE_TEXT) return text;
             File f = new File(path);
             return f.getName();
         }
@@ -69,6 +103,8 @@ public final class Models {
         public long size;
         public String mime;
         public long modified;  // epoch ms, 0 if unknown
+        public byte[] data;    // in-memory content (text messages)
+        public String preview; // spec "preview": the text of a text message
 
         public FileSpec(File file, String name, long size, String mime) {
             this.file = file;
@@ -105,7 +141,9 @@ public final class Models {
     public static class ReceivedFile {
         public String name;
         public long size;
-        public File file;
+        public File file;      // when saved by path
+        public String uri;     // when saved through the Storage Access Framework
+        public String mime;
     }
 
     /** A completed (or in-progress) incoming transfer. */
@@ -113,6 +151,13 @@ public final class Models {
         public String sessionId;
         public String senderName;
         public String senderIp;
+        public String senderFingerprint;
+        public String senderDeviceType;
+        public String senderDeviceModel;
+        public int senderPort;
+        public String senderProtocol;
+        /** Non-null for a text message (official "preview" of a single text/plain file). */
+        public String text;
         public long totalSize;
         public int fileCount;
         public java.util.List<ReceivedFile> files = new java.util.ArrayList<>();
@@ -125,6 +170,8 @@ public final class Models {
         public String id;
         public String senderName;
         public String senderIp;
+        public String senderFingerprint;
+        public long totalSize;
         public org.json.JSONObject files;
         public final CountDownLatch latch = new CountDownLatch(1);
         public final AtomicBoolean decided = new AtomicBoolean(false);

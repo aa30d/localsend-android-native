@@ -1,143 +1,127 @@
 package com.localsend.nativeclient;
 
-import android.app.Activity;
-import android.content.ContentUris;
-import android.content.Context;
 import android.content.Intent;
-import android.database.Cursor;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.provider.OpenableColumns;
-import android.view.LayoutInflater;
+import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.AdapterView;
-import android.widget.BaseAdapter;
-import android.widget.Button;
-import android.widget.CheckBox;
-import android.widget.CompoundButton;
-import android.widget.EditText;
-import android.widget.GridView;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
-import org.json.JSONObject;
-
-import java.io.File;
-import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
-public final class MainActivity extends Activity
-        implements Engine.EngineListener, LocalSendApp.EngineStateListener {
+/** Home (Send / Receive), History (conversations) and Settings, with a bottom navigation bar. */
+public final class MainActivity extends BaseActivity {
 
-    private static final int REQ_PICK_FILES = 1;
+    private static final int TAB_HOME = 0;
+    private static final int TAB_HISTORY = 1;
+    private static final int TAB_SETTINGS = 2;
+    private static final int REQ_STORAGE = 2;
+    private static final int REQ_SAVE_TREE = 10;
 
-    private Engine engine;
+    /** Share intents can create extra instances in other tasks: only the last one shuts down. */
+    private static int liveInstances;
 
-    // tabs
-    private LinearLayout pageSend, pageReceive, pageApps;
-    private View pageSettings;
-    private Button tabSend, tabReceive, tabApps, tabSettings;
+    private FrameLayout content;
+    private ScrollView historyScroll;
+    private int tab = TAB_HOME;
+    private final View[] navPills = new View[3];
+    private final ImageView[] navIcons = new ImageView[3];
+    private final TextView[] navLabels = new TextView[3];
+    private TextView historyBadge;
 
-    // send
-    private ListView outboxList, deviceList;
-    private TextView sendStatus, outboxLabel, sendSpeed;
-    private android.widget.ProgressBar sendProgress;
-    private boolean sendBusy;
-    private final List<Models.OutboxItem> outbox = new ArrayList<>();
-    private OutboxAdapter outboxAdapter;
-
-    // receive
-    private CheckBox autoAccept;
-    private ListView transferList;
-    private TextView receiveStatus, receiveSpeed;
-    private android.widget.ProgressBar receiveProgress;
-    private final List<Object> transferItems = new ArrayList<>();
-    private final List<Models.PendingRequest> pendingList = new ArrayList<>();
-    private TransferAdapter transferAdapter;
-
-    // apps
-    private GridView appsGrid;
-    private Button btnAppsSend;
-    private CheckBox showSystemApps;
-    private TextView appsEmpty;
-    private int appsLoadGen; // ignore results of superseded loads
-    private final List<Models.AppEntry> apps = new ArrayList<>();
-    private final Set<String> selectedPackages = new HashSet<>();
-    private AppAdapter appAdapter;
-
-    // settings
-    private EditText editAlias;
-    private TextView textSaveDir, textStatus;
+    // Home widgets refreshed on events
+    private LinearLayout homeDevices;
+    private TextView homeStatus;
+    private View homeStatusDot;
+    private TextView homeFooter;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        Palette.invalidate(); // pick up wallpaper colour changes
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_main);
+        liveInstances++;
+        setBarColors(p.bg, p.surfaceContainer);
 
-        bindViews();
+        LinearLayout root = root();
+        content = new FrameLayout(this);
+        root.addView(content, Ui.lp(Ui.MATCH, 0, 1f));
+        root.addView(buildNav(), Ui.lp(Ui.MATCH, Ui.WRAP));
+        setContentView(root);
 
-        tabSend.setOnClickListener(v -> showTab(0));
-        tabReceive.setOnClickListener(v -> showTab(1));
-        tabApps.setOnClickListener(v -> showTab(2));
-        tabSettings.setOnClickListener(v -> showTab(3));
-
-        setupSendPage();
-        setupReceivePage();
-        setupAppsPage();
-        setupSettingsPage();
-
-        outboxAdapter = new OutboxAdapter();
-        outboxList.setAdapter(outboxAdapter);
-        outboxList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                outbox.remove(position);
-                refreshOutbox();
-            }
-        });
-
-        transferAdapter = new TransferAdapter();
-        transferList.setAdapter(transferAdapter);
-
-        appAdapter = new AppAdapter();
-        appsGrid.setAdapter(appAdapter);
-        updateGridColumns();
-        // Recompute once the real width is known, and on every later width change
-        // (rotation, split screen, freeform windows).
-        appsGrid.getViewTreeObserver().addOnGlobalLayoutListener(
-                new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
-                    @Override
-                    public void onGlobalLayout() {
-                        if (appsGrid.getWidth() > 0 && appsGrid.getWidth() != gridWidthPx) {
-                            updateGridColumns();
-                        }
-                    }
-                });
-
-        loadApps();
-
-        makeCopyable(sendStatus);
-        makeCopyable(receiveStatus);
-        makeCopyable(textStatus);
-
-        showTab(0);
+        if (savedInstanceState != null) tab = savedInstanceState.getInt("tab", TAB_HOME);
+        showTab(tab);
         requestStorageIfNeeded();
         handleShareIntent(getIntent());
         if (getIntent() != null && getIntent().getBooleanExtra("selftest_tls", false)) {
             SelfTest.runAsync(getApplicationContext());
         }
+        if (savedInstanceState == null && getIntent() != null && getIntent().getBooleanExtra("smoke_ui", false)) {
+            smokeUi();
+        }
+    }
+
+    /**
+     * CI only (adb: --ez smoke_ui true): opens every screen and tab once so the emulator job
+     * catches crashes and verify errors on old Android versions. Logs "LSmoke: UI OK" at the end.
+     */
+    private void smokeUi() {
+        final android.os.Handler h = new android.os.Handler();
+        MessageStore.Conversation c = Hub.get().store.forPeer("smoke-test", "Smoke Test", "desktop", "CI",
+                "127.0.0.1", Constants.PORT, "https");
+        if (c.messages.isEmpty()) {
+            MessageStore.Message t = new MessageStore.Message();
+            t.id = "smoke1";
+            t.time = System.currentTimeMillis();
+            t.text = "Hello https://localsend.org";
+            Hub.get().store.add(c, t);
+            MessageStore.Message f = new MessageStore.Message();
+            f.id = "smoke2";
+            f.outgoing = true;
+            f.time = System.currentTimeMillis();
+            f.status = MessageStore.ST_ACTIVE;
+            f.totalSize = 2048;
+            f.bytesDone = 512;
+            MessageStore.FileRef r = new MessageStore.FileRef();
+            r.name = "base.apk";
+            r.size = 2048;
+            r.kind = FileKinds.APK;
+            f.files.add(r);
+            f.fileCount = 1;
+            Hub.get().store.add(c, f);
+        }
+        final Runnable[] steps = {
+            () -> showTab(TAB_HISTORY),
+            () -> showTab(TAB_SETTINGS),
+            () -> showTab(TAB_HOME),
+            () -> startActivity(new Intent(this, SendActivity.class).putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_APPS)),
+            () -> startActivity(new Intent(this, SendActivity.class).putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_MEDIA)),
+            () -> startActivity(new Intent(this, SendActivity.class).putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_FILES)),
+            () -> startActivity(new Intent(this, SendActivity.class).putExtra(SendActivity.EXTRA_TEXT, "smoke")),
+            () -> startActivity(new Intent(this, ReceiveActivity.class)),
+            () -> startActivity(new Intent(this, ReceivedFilesActivity.class)),
+            () -> startActivity(new Intent(this, ChatActivity.class).putExtra(ChatActivity.EXTRA_KEY, "smoke-test")),
+            () -> {
+                Hub.get().deleteConversation("smoke-test");
+                android.util.Log.i("LSmoke", "UI OK");
+            },
+        };
+        for (int i = 0; i < steps.length; i++) h.postDelayed(steps[i], 2500L * (i + 1));
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("tab", tab);
     }
 
     @Override
@@ -147,89 +131,678 @@ public final class MainActivity extends Activity
         handleShareIntent(intent);
     }
 
-    /** Files shared into this app from other apps (ACTION_SEND / SEND_MULTIPLE). */
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        liveInstances--;
+        // Back-pressed out of the app (not a rotation): stop the server, free the ports.
+        if (isFinishing() && liveInstances <= 0) LocalSendApp.shutdown();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (tab != TAB_HOME) {
+            showTab(TAB_HOME);
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    // ------------------------------------------------------------------ share into the app
+
     private void handleShareIntent(Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
-        int added = 0;
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
+        List<Uri> uris = new ArrayList<>();
         if (Intent.ACTION_SEND.equals(action)) {
             Object o = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (o instanceof Uri && addUri((Uri) o)) added++;
-        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            if (o instanceof Uri) uris.add((Uri) o);
+        } else {
             ArrayList<android.os.Parcelable> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
             if (list != null) {
-                for (android.os.Parcelable o : list) {
-                    if (o instanceof Uri && addUri((Uri) o)) added++;
+                for (android.os.Parcelable o : list) if (o instanceof Uri) uris.add((Uri) o);
+            }
+        }
+        Intent send = new Intent(this, SendActivity.class);
+        if (uris.isEmpty()) {
+            CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if (text == null || text.length() == 0) return;
+            send.putExtra(SendActivity.EXTRA_TEXT, text.toString());
+        } else {
+            int added = 0;
+            for (Uri u : uris) {
+                Models.OutboxItem it = SendActivity.itemForUri(this, u);
+                if (it != null) {
+                    Hub.Selection.add(it);
+                    added++;
                 }
             }
-        } else {
-            return;
+            if (added == 0) return;
+            send.putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_FILES);
         }
         intent.setAction(null); // don't re-add on rotation
-        refreshOutbox();
-        showTab(0);
-        if (added > 0) Toast.makeText(this, getString(R.string.added_n_files, added), Toast.LENGTH_SHORT).show();
+        startActivity(send);
     }
 
-    // ------------------------------------------------------------------
-    // Copyable errors
-    // ------------------------------------------------------------------
+    // ------------------------------------------------------------------ navigation
 
-    /** Long-press copies the text; tap shows it in a dialog with a Copy button. */
-    private void makeCopyable(final TextView tv) {
-        if (tv == null) return;
-        tv.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                CharSequence t = tv.getText();
-                if (t == null || t.length() == 0) return false;
-                copyToClipboard(t.toString());
-                return true;
+    private View buildNav() {
+        LinearLayout nav = Ui.hbox(this);
+        nav.setBackgroundColor(p.surfaceContainer);
+        Ui.pad(nav, 0, 10, 0, 14);
+        String[] labels = {"Home", "History", "Settings"};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            LinearLayout item = Ui.vbox(this);
+            item.setGravity(Gravity.CENTER_HORIZONTAL);
+            FrameLayout pillBox = new FrameLayout(this);
+            FrameLayout pill = new FrameLayout(this);
+            navIcons[i] = Ui.icon(this, R.drawable.ic_home, p.onSurfaceVariant, 24);
+            pill.addView(navIcons[i], new FrameLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24), Gravity.CENTER));
+            pillBox.addView(pill, new FrameLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 32), Gravity.CENTER));
+            navPills[i] = pill;
+            if (i == TAB_HISTORY) {
+                historyBadge = Ui.bold(this, "", 10, p.onPrimary);
+                historyBadge.setGravity(Gravity.CENTER);
+                historyBadge.setMinWidth(Ui.dp(this, 16));
+                Ui.pad(historyBadge, 4, 0, 4, 0);
+                Ui.setBg(historyBadge, Ui.rounded(this, p.primary, 8));
+                FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(Ui.WRAP, Ui.dp(this, 16), Gravity.TOP | Gravity.END);
+                bl.rightMargin = Ui.dp(this, 12);
+                pillBox.addView(historyBadge, bl);
+                historyBadge.setVisibility(View.GONE);
             }
-        });
-        tv.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                CharSequence t = tv.getText();
-                if (t != null && t.length() > 0) showTextDialog(null, t.toString());
-            }
-        });
+            item.addView(pillBox, Ui.lp(Ui.dp(this, 64), Ui.dp(this, 32)));
+            navLabels[i] = Ui.text(this, labels[i], 12, p.onSurfaceVariant);
+            Ui.pad(navLabels[i], 0, 4, 0, 0);
+            item.addView(navLabels[i]);
+            Ui.clickable(item, Color.TRANSPARENT, 16, v -> showTab(idx));
+            nav.addView(item, Ui.lp(0, Ui.WRAP, 1f));
+        }
+        return nav;
     }
 
-    private void copyToClipboard(String text) {
-        android.content.ClipboardManager cm =
-                (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm != null) {
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("LocalSend", text));
-            Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show();
+    private void showTab(int t) {
+        tab = t;
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_history, R.drawable.ic_settings};
+        int[] active = {R.drawable.ic_home_fill, R.drawable.ic_history, R.drawable.ic_settings_fill};
+        for (int i = 0; i < 3; i++) {
+            boolean on = i == t;
+            navIcons[i].setImageResource(on ? active[i] : icons[i]);
+            navIcons[i].setColorFilter(on ? p.onSecondaryContainer : p.onSurfaceVariant);
+            Ui.setBg(navPills[i], on ? Ui.rounded(this, p.secondaryContainer, 16) : null);
+            navLabels[i].setTextColor(on ? p.onSurface : p.onSurfaceVariant);
+        }
+        content.removeAllViews();
+        homeDevices = null;
+        historyScroll = null;
+        statusSubtitle = null;
+        if (t == TAB_HOME) content.addView(buildHome());
+        else if (t == TAB_HISTORY) content.addView(buildHistory());
+        else content.addView(buildSettings());
+        updateBadge();
+        refreshHome();
+    }
+
+    private void updateBadge() {
+        int unread = Hub.get().store.totalUnread();
+        if (historyBadge != null) {
+            historyBadge.setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
+            historyBadge.setText(unread > 99 ? "99+" : String.valueOf(unread));
         }
     }
 
-    /** A dialog whose text can be selected and copied (for error messages). */
-    void showTextDialog(String title, final String message) {
-        if (isFinishing()) return;
-        TextView tv = new TextView(this);
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
-        tv.setPadding(pad, pad, pad, pad);
-        tv.setText(message);
-        tv.setTextIsSelectable(true);
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
-        sv.addView(tv);
-        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
-                .setView(sv)
-                .setPositiveButton(R.string.btn_copy, (d, w) -> copyToClipboard(message))
-                .setNegativeButton(R.string.btn_close, null);
-        if (title != null) b.setTitle(title);
-        b.show();
+    /** Rebuilds the History list, keeping the scroll position. */
+    private void rebuildHistory() {
+        int y = historyScroll != null ? historyScroll.getScrollY() : 0;
+        content.removeAllViews();
+        content.addView(buildHistory());
+        if (historyScroll != null && y > 0) {
+            final int fy = y;
+            historyScroll.post(() -> {
+                if (historyScroll != null) historyScroll.scrollTo(0, fy);
+            });
+        }
     }
 
-    private static final int REQ_STORAGE = 2;
+    @Override
+    protected void onEvents(int events) {
+        if (content == null) return;
+        updateBadge();
+        if (tab == TAB_HOME) {
+            if ((events & (Hub.EV_DEVICES | Hub.EV_STATUS)) != 0) refreshHome();
+        } else if (tab == TAB_HISTORY) {
+            if ((events & Hub.EV_MESSAGES) != 0) rebuildHistory();
+        } else if (tab == TAB_SETTINGS && (events & Hub.EV_STATUS) != 0) {
+            refreshSettingsStatus();
+        }
+    }
+
+    // ------------------------------------------------------------------ Home
+
+    private View buildHome() {
+        LinearLayout col = Ui.vbox(this);
+        Ui.pad(col, 20, 16, 20, 24);
+
+        LinearLayout head = Ui.hbox(this);
+        head.addView(Ui.bold(this, "LocalSend", 26, p.primary), Ui.lp(0, Ui.WRAP, 1f));
+        LinearLayout chip = Ui.hbox(this);
+        Ui.pad(chip, 10, 6, 12, 6);
+        Ui.setBg(chip, Ui.rounded(this, p.surfaceContainer, 16));
+        homeStatusDot = new View(this);
+        chip.addView(homeStatusDot, Ui.lp(Ui.dp(this, 8), Ui.dp(this, 8)));
+        homeStatus = Ui.text(this, "", 13, p.onSurfaceVariant);
+        Ui.pad(homeStatus, 8, 0, 0, 0);
+        chip.addView(homeStatus);
+        chip.setOnClickListener(v -> {
+            String err = LocalSendApp.getLastError();
+            if (err != null) Ui.message(this, "LocalSend could not start", err);
+            else showTab(TAB_SETTINGS);
+        });
+        head.addView(chip);
+        col.addView(head);
+
+        col.addView(Ui.space(this, 20));
+        col.addView(Ui.oneLine(Ui.text(this, "Hi, " + LocalSendApp.getAlias(), 24, p.onSurface)));
+        col.addView(Ui.body(this, "Share files with nearby devices"));
+        col.addView(Ui.space(this, 28));
+
+        LinearLayout big = Ui.hbox(this);
+        big.setGravity(Gravity.CENTER);
+        big.addView(bigAction(R.drawable.ic_up, "Send", "Files, apps, folders, text",
+                p.primary, p.onPrimary, v -> startActivity(new Intent(this, SendActivity.class))), Ui.lp(0, Ui.WRAP, 1f));
+        big.addView(bigAction(R.drawable.ic_down, "Receive", "Show your address & QR",
+                p.tertiaryContainer, p.onTertiaryContainer,
+                v -> startActivity(new Intent(this, ReceiveActivity.class))), Ui.lp(0, Ui.WRAP, 1f));
+        col.addView(big);
+
+        col.addView(Ui.space(this, 28));
+        col.addView(section("Quick actions"));
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout quick = Ui.hbox(this);
+        quick.addView(quickCard(R.drawable.ic_qr, "My QR code", "Show my address",
+                v -> startActivity(new Intent(this, ReceiveActivity.class))));
+        quick.addView(quickCard(R.drawable.ic_text, "Send text", "Message or link", v -> {
+            Intent i = new Intent(this, SendActivity.class);
+            i.putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_TEXT);
+            startActivity(i);
+        }));
+        quick.addView(quickCard(R.drawable.ic_folder, "Send folder", "Whole folders", v -> {
+            Intent i = new Intent(this, SendActivity.class);
+            i.putExtra(SendActivity.EXTRA_TAB, SendActivity.TAB_FILES);
+            i.putExtra(SendActivity.EXTRA_PICK_FOLDER, true);
+            startActivity(i);
+        }));
+        quick.addView(quickCard(R.drawable.ic_inbox, "Received", "Grouped by type",
+                v -> startActivity(new Intent(this, ReceivedFilesActivity.class))));
+        quick.addView(quickCard(R.drawable.ic_link, "Send to address", "Connect by IP",
+                v -> askAddress(d -> openChat(Hub.get().store.forDevice(d).key))));
+        hs.addView(quick);
+        col.addView(hs, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        col.addView(Ui.space(this, 24));
+        LinearLayout devHead = Ui.hbox(this);
+        devHead.addView(section("Nearby devices"), Ui.lp(0, Ui.WRAP, 1f));
+        devHead.addView(actionIcon(R.drawable.ic_refresh, v -> {
+            Engine e = engine();
+            if (e != null) {
+                e.discover(3000);
+                Ui.toast(this, "Scanning the network…");
+            }
+        }));
+        col.addView(devHead);
+        homeDevices = Ui.vbox(this);
+        Ui.setBg(homeDevices, Ui.rounded(this, p.surfaceContainer, 24));
+        col.addView(homeDevices, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        col.addView(Ui.space(this, 24));
+        homeFooter = Ui.text(this, "", 12, p.onSurfaceVariant);
+        homeFooter.setGravity(Gravity.CENTER);
+        col.addView(homeFooter, Ui.lp(Ui.MATCH, Ui.WRAP));
+        return Ui.scroll(this, col);
+    }
+
+    private TextView section(String s) {
+        TextView t = Ui.bold(this, s, 14, p.primary);
+        Ui.pad(t, 4, 8, 4, 8);
+        return t;
+    }
+
+    private View bigAction(int icon, String label, String sub, int bg, int fg, View.OnClickListener l) {
+        LinearLayout box = Ui.vbox(this);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        Ui.pad(box, 4, 8, 4, 8);
+        int size = Math.min(132, Math.max(96, getResources().getConfiguration().screenWidthDp / 3));
+        FrameLayout circle = Ui.circleIcon(this, icon, bg, fg, size, size * 4 / 10);
+        Ui.clickable(circle, bg, -1, l);
+        box.addView(circle);
+        TextView t = Ui.bold(this, label, 18, p.onSurface);
+        Ui.pad(t, 0, 12, 0, 0);
+        box.addView(t);
+        TextView s = Ui.text(this, sub, 12, p.onSurfaceVariant);
+        s.setGravity(Gravity.CENTER);
+        box.addView(s);
+        return box;
+    }
+
+    private View quickCard(int icon, String title, String sub, View.OnClickListener l) {
+        LinearLayout card = Ui.vbox(this);
+        Ui.pad(card, 16, 16, 16, 16);
+        card.addView(Ui.circleIcon(this, icon, p.secondaryContainer, p.onSecondaryContainer, 40, 22));
+        TextView t = Ui.oneLine(Ui.bold(this, title, 14, p.onSurface));
+        Ui.pad(t, 0, 12, 0, 0);
+        card.addView(t);
+        card.addView(Ui.oneLine(Ui.text(this, sub, 12, p.onSurfaceVariant)));
+        Ui.clickable(card, p.surfaceContainer, 20, l);
+        LinearLayout.LayoutParams lp = Ui.lp(Ui.dp(this, 136), Ui.WRAP);
+        lp.rightMargin = Ui.dp(this, 10);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    private void refreshHome() {
+        if (homeDevices == null) return;
+        Engine e = engine();
+        boolean running = e != null && e.isRunning();
+        int dot;
+        if (running) {
+            homeStatus.setText("Ready");
+            dot = p.success;
+        } else if (LocalSendApp.getLastError() != null) {
+            homeStatus.setText("Error");
+            dot = p.error;
+        } else {
+            homeStatus.setText("Starting…");
+            dot = p.outline;
+        }
+        Ui.setBg(homeStatusDot, Ui.oval(dot));
+        homeFooter.setText((running ? "Visible as " + LocalSendApp.getAlias() + " · " + e.getLocalIp()
+                + ":" + e.getListenPort() + "\n" : "") + "Works without internet · encrypted (HTTPS)");
+
+        homeDevices.removeAllViews();
+        List<Models.DiscoveredDevice> devs = Hub.get().devices();
+        if (devs.isEmpty()) {
+            TextView t = Ui.body(this, running
+                    ? "No devices yet. Open LocalSend on the other device and connect both to the same Wi-Fi or hotspot."
+                    : "Starting LocalSend…");
+            Ui.pad(t, 20, 18, 20, 18);
+            homeDevices.addView(t);
+            return;
+        }
+        for (final Models.DiscoveredDevice d : devs) {
+            homeDevices.addView(deviceRow(d, true, v -> openChat(Hub.get().store.forDevice(d).key)));
+        }
+    }
+
+    // ------------------------------------------------------------------ History
+
+    private View buildHistory() {
+        LinearLayout col = Ui.vbox(this);
+        col.addView(topBar("History", false,
+                actionIcon(R.drawable.ic_inbox, v -> startActivity(new Intent(this, ReceivedFilesActivity.class)))));
+
+        LinearLayout list = Ui.vbox(this);
+        Ui.pad(list, 12, 0, 12, 12);
+
+        int received = Hub.get().store.receivedFiles().size();
+        LinearLayout filesRow = Ui.hbox(this);
+        Ui.pad(filesRow, 16, 14, 16, 14);
+        filesRow.addView(Ui.circleIcon(this, R.drawable.ic_inbox, p.secondaryContainer, p.onSecondaryContainer, 48, 24));
+        LinearLayout ft = Ui.vbox(this);
+        Ui.pad(ft, 16, 0, 0, 0);
+        ft.addView(Ui.bold(this, "Received files", 16, p.onSurface));
+        ft.addView(Ui.body(this, received + (received == 1 ? " file" : " files") + " · grouped by type"));
+        filesRow.addView(ft, Ui.lp(0, Ui.WRAP, 1f));
+        filesRow.addView(Ui.icon(this, R.drawable.ic_chevron_right, p.onSurfaceVariant, 20));
+        Ui.clickable(filesRow, p.surfaceContainer, 20, v -> startActivity(new Intent(this, ReceivedFilesActivity.class)));
+        list.addView(filesRow, Ui.lpm(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+
+        List<MessageStore.Conversation> convs = Hub.get().store.list();
+        if (convs.isEmpty()) {
+            list.addView(emptyState(R.drawable.ic_text, "No conversations yet",
+                    "Files and messages you send or receive appear here, one chat per device."));
+        }
+        for (final MessageStore.Conversation c : convs) list.addView(conversationRow(c));
+
+        historyScroll = Ui.scroll(this, list);
+        col.addView(historyScroll, Ui.lp(Ui.MATCH, 0, 1f));
+        TextView start = Ui.button(this, "Start a new transfer", Ui.BTN_FILLED,
+                v -> startActivity(new Intent(this, SendActivity.class)));
+        col.addView(start, Ui.lpm(this, Ui.MATCH, Ui.WRAP, 16, 4, 16, 12));
+        return col;
+    }
+
+    private View conversationRow(final MessageStore.Conversation c) {
+        LinearLayout row = Ui.hbox(this);
+        Ui.pad(row, 12, 10, 12, 10);
+        FrameLayout av = new FrameLayout(this);
+        av.addView(Ui.avatar(this, c.alias, c.key, 48));
+        if (Hub.get().isOnline(c)) {
+            View dot = new View(this);
+            Ui.setBg(dot, Ui.oval(p.success));
+            FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(Ui.dp(this, 12), Ui.dp(this, 12), Gravity.BOTTOM | Gravity.END);
+            av.addView(dot, dl);
+        }
+        row.addView(av, Ui.lp(Ui.dp(this, 48), Ui.dp(this, 48)));
+
+        LinearLayout txt = Ui.vbox(this);
+        Ui.pad(txt, 16, 0, 0, 0);
+        LinearLayout top = Ui.hbox(this);
+        top.addView(Ui.oneLine(Ui.bold(this, c.alias, 16, p.onSurface)), Ui.lp(0, Ui.WRAP, 1f));
+        top.addView(Ui.text(this, Ui.time(this, c.lastTime()), 12, c.unread > 0 ? p.primary : p.onSurfaceVariant));
+        txt.addView(top);
+        LinearLayout bottom = Ui.hbox(this);
+        MessageStore.Message last = c.last();
+        TextView preview = Ui.oneLine(Ui.text(this, previewOf(last), 14,
+                last != null && (last.status == MessageStore.ST_FAILED || last.status == MessageStore.ST_DECLINED)
+                        ? p.error : p.onSurfaceVariant));
+        bottom.addView(preview, Ui.lp(0, Ui.WRAP, 1f));
+        if (c.unread > 0) {
+            TextView badge = Ui.bold(this, String.valueOf(c.unread), 11, p.onPrimary);
+            badge.setGravity(Gravity.CENTER);
+            badge.setMinWidth(Ui.dp(this, 20));
+            Ui.pad(badge, 6, 1, 6, 1);
+            Ui.setBg(badge, Ui.rounded(this, p.primary, 10));
+            bottom.addView(badge);
+        }
+        txt.addView(bottom);
+        row.addView(txt, Ui.lp(0, Ui.WRAP, 1f));
+        Ui.clickable(row, Color.TRANSPARENT, 20, v -> openChat(c.key));
+        row.setOnLongClickListener(v -> {
+            Ui.confirm(this, "Delete conversation?", "The history with " + c.alias
+                    + " is removed. Received files stay in your save folder.", "Delete",
+                    () -> Hub.get().deleteConversation(c.key));
+            return true;
+        });
+        return row;
+    }
+
+    static String previewOf(MessageStore.Message m) {
+        if (m == null) return "";
+        String prefix = m.outgoing ? "You: " : "";
+        String body;
+        if (m.text != null) {
+            body = m.text.replace('\n', ' ');
+        } else if (m.files.size() == 1) {
+            body = m.files.get(0).name;
+        } else {
+            int n = Math.max(m.files.size(), m.fileCount);
+            body = n + " files";
+        }
+        switch (m.status) {
+            case MessageStore.ST_FAILED: return prefix + body + " · failed";
+            case MessageStore.ST_DECLINED: return prefix + body + " · declined";
+            case MessageStore.ST_CANCELLED: return prefix + body + " · cancelled";
+            case MessageStore.ST_ACTIVE: return prefix + body + " · transferring…";
+            case MessageStore.ST_WAITING: return prefix + body + " · waiting…";
+            default: return prefix + body;
+        }
+    }
+
+    // ------------------------------------------------------------------ Settings
+
+    private TextView statusSubtitle;
+    private TextView fingerprintSubtitle;
+
+    private View buildSettings() {
+        LinearLayout col = Ui.vbox(this);
+        col.addView(topBar("Settings", false));
+        LinearLayout list = Ui.vbox(this);
+        Ui.pad(list, 16, 0, 16, 24);
+
+        // Profile
+        LinearLayout profile = Ui.hbox(this);
+        Ui.pad(profile, 20, 20, 12, 20);
+        Engine e = engine();
+        String fp = e != null && e.getFingerprint() != null ? e.getFingerprint() : null;
+        profile.addView(Ui.avatar(this, LocalSendApp.getAlias(), fp != null ? fp : LocalSendApp.getAlias(), 64));
+        LinearLayout pt = Ui.vbox(this);
+        Ui.pad(pt, 16, 0, 0, 0);
+        pt.addView(Ui.oneLine(Ui.bold(this, LocalSendApp.getAlias(), 20, p.onSurface)));
+        pt.addView(Ui.text(this, Build.MANUFACTURER + " " + Build.MODEL
+                + (fp != null ? " · #" + fp.substring(0, Math.min(6, fp.length())).toUpperCase(java.util.Locale.US) : ""),
+                13, p.onSurfaceVariant));
+        profile.addView(pt, Ui.lp(0, Ui.WRAP, 1f));
+        profile.addView(Ui.icon(this, R.drawable.ic_edit, p.onSurfaceVariant, 22));
+        Ui.clickable(profile, p.surfaceContainer, 28, v -> renameDevice());
+        list.addView(profile, Ui.lpm(this, Ui.MATCH, Ui.WRAP, 0, 0, 0, 8));
+
+        // Receive
+        list.addView(section("Receive"));
+        LinearLayout recv = group();
+        recv.addView(settingsRow(R.drawable.ic_folder_open, "Save folder", LocalSendApp.describeSaveLocation(),
+                null, v -> chooseSaveFolder()));
+        final Ui.Toggle group = new Ui.Toggle(this, LocalSendApp.getGroupByType());
+        group.setOnChange(() -> LocalSendApp.setGroupByType(group.isChecked()));
+        recv.addView(settingsRow(R.drawable.ic_category, "Group files by type",
+                "Images, Videos, Audio, Documents, Apps… sub-folders", group, v -> group.performClick()));
+        final Ui.Toggle auto = new Ui.Toggle(this, LocalSendApp.getAutoAccept());
+        auto.setOnChange(() -> LocalSendApp.setAutoAccept(auto.isChecked()));
+        recv.addView(settingsRow(R.drawable.ic_download, "Accept automatically",
+                "Otherwise you're asked for every incoming transfer", auto, v -> auto.performClick()));
+        if (Build.VERSION.SDK_INT >= 26) {
+            recv.addView(settingsRow(R.drawable.ic_install, "Allow app installs",
+                    ApkUtils.canInstallPackages(this) ? "Allowed" : "Needed to install received APKs",
+                    null, v -> ApkUtils.openInstallSettings(this)));
+        }
+        list.addView(recv);
+
+        // Appearance
+        list.addView(section("Appearance"));
+        LinearLayout look = group();
+        final String[] modes = {"System default", "Light", "Dark"};
+        look.addView(settingsRow(R.drawable.ic_dark, "Theme", modes[LocalSendApp.getThemeMode()], null,
+                v -> Ui.choose(this, "Theme", modes, LocalSendApp.getThemeMode(), i -> {
+                    LocalSendApp.setThemeMode(i);
+                    recreate();
+                })));
+        if (Palette.dynamicSupported()) {
+            final Ui.Toggle dyn = new Ui.Toggle(this, LocalSendApp.getDynamicColor());
+            dyn.setOnChange(() -> {
+                LocalSendApp.setDynamicColor(dyn.isChecked());
+                recreate();
+            });
+            look.addView(settingsRow(R.drawable.ic_palette, "Dynamic colours",
+                    "Use your wallpaper colours (Material You) instead of LocalSend green", dyn, v -> dyn.performClick()));
+        } else {
+            View row = settingsRow(R.drawable.ic_palette, "Dynamic colours", "Needs Android 12 or newer", null, null);
+            row.setAlpha(0.5f);
+            look.addView(row);
+        }
+        list.addView(look);
+
+        // Network
+        list.addView(section("Network"));
+        LinearLayout net = group();
+        View status = settingsRow(R.drawable.ic_wifi, "Status", "", null, v -> {
+            String err = LocalSendApp.getLastError();
+            Engine en = engine();
+            Ui.message(this, "Status", err != null ? "Could not start:\n" + err
+                    : en != null && en.isRunning()
+                    ? "Listening on " + en.getLocalIp() + ":" + en.getListenPort()
+                    + "\nProtocol: LocalSend v" + Constants.PROTOCOL_VERSION + " (HTTPS)"
+                    + "\nFingerprint: " + en.getFingerprint()
+                    + "\nSave folder: " + LocalSendApp.describeSaveLocation()
+                    : "Starting…");
+        });
+        statusSubtitle = (TextView) status.getTag();
+        net.addView(status);
+        View enc = settingsRow(R.drawable.ic_lock, "Encryption",
+                "HTTPS with this device's certificate" + (Engine.USE_LEGACY_TLS ? " · TLS 1.2/1.3 via BouncyCastle" : ""),
+                null, v -> {
+                    Engine en = engine();
+                    if (en != null && en.getFingerprint() != null) Ui.copy(this, en.getFingerprint());
+                });
+        fingerprintSubtitle = (TextView) enc.getTag();
+        net.addView(enc);
+        net.addView(settingsRow(R.drawable.ic_refresh, "Restart server", "Use after changing networks", null, v -> {
+            LocalSendApp.stopEngine();
+            LocalSendApp.ensureEngine();
+            Ui.toast(this, "Restarting…");
+        }));
+        list.addView(net);
+
+        // About
+        list.addView(section("About"));
+        LinearLayout about = group();
+        about.addView(settingsRow(R.drawable.ic_info, "LocalSend Native " + versionName(),
+                "Compatible with LocalSend (protocol v" + Constants.PROTOCOL_VERSION + ")", null,
+                v -> openUrl("https://github.com/aa30d/localsend-android-native")));
+        about.addView(settingsRow(R.drawable.ic_link, "LocalSend protocol", "github.com/localsend/protocol", null,
+                v -> openUrl("https://github.com/localsend/protocol")));
+        list.addView(about);
+
+        TextView foot = Ui.text(this, "Made for Android 4.0+ · no tracking, no internet needed", 12, p.onSurfaceVariant);
+        foot.setGravity(Gravity.CENTER);
+        Ui.pad(foot, 0, 20, 0, 0);
+        list.addView(foot, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        col.addView(Ui.scroll(this, list), Ui.lp(Ui.MATCH, 0, 1f));
+        refreshSettingsStatus();
+        return col;
+    }
+
+    private LinearLayout group() {
+        LinearLayout g = Ui.vbox(this);
+        Ui.setBg(g, Ui.rounded(this, p.surfaceContainer, 24));
+        Ui.pad(g, 0, 6, 0, 6);
+        LinearLayout.LayoutParams lp = Ui.lp(Ui.MATCH, Ui.WRAP);
+        lp.bottomMargin = Ui.dp(this, 8);
+        g.setLayoutParams(lp);
+        return g;
+    }
+
+    /** Settings row; the subtitle TextView is stored as the row's tag for later updates. */
+    private View settingsRow(int icon, String title, String subtitle, View trailing, View.OnClickListener l) {
+        LinearLayout row = Ui.hbox(this);
+        Ui.pad(row, 20, 12, 16, 12);
+        row.setMinimumHeight(Ui.dp(this, 56));
+        row.addView(Ui.icon(this, icon, p.onSurfaceVariant, 24));
+        LinearLayout txt = Ui.vbox(this);
+        Ui.pad(txt, 20, 0, 12, 0);
+        txt.addView(Ui.text(this, title, 16, p.onSurface));
+        TextView sub = Ui.text(this, subtitle, 13, p.onSurfaceVariant);
+        if (subtitle == null || subtitle.isEmpty()) sub.setVisibility(View.GONE);
+        txt.addView(sub);
+        row.addView(txt, Ui.lp(0, Ui.WRAP, 1f));
+        if (trailing != null) row.addView(trailing);
+        if (l != null) Ui.clickable(row, Color.TRANSPARENT, 0, l);
+        row.setTag(sub);
+        return row;
+    }
+
+    private void refreshSettingsStatus() {
+        if (statusSubtitle == null) return;
+        Engine e = engine();
+        String s;
+        if (e != null && e.isRunning()) s = "Running on " + e.getLocalIp() + ":" + e.getListenPort();
+        else if (LocalSendApp.getLastError() != null) s = "Error — tap for details";
+        else s = "Starting…";
+        statusSubtitle.setText(s);
+        statusSubtitle.setVisibility(View.VISIBLE);
+        if (fingerprintSubtitle != null && e != null && e.getFingerprint() != null) {
+            String fp = e.getFingerprint();
+            fingerprintSubtitle.setText("HTTPS · fingerprint " + fp.substring(0, Math.min(16, fp.length()))
+                    + "… (tap to copy)");
+        }
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return "";
+        }
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Ui.copy(this, url);
+        }
+    }
+
+    private void renameDevice() {
+        Ui.prompt(this, "Device name", LocalSendApp.getAlias(), "Name shown to other devices",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, "Random",
+                field -> {
+                    field.setText(AliasGenerator.generate());
+                    field.setSelection(field.getText().length());
+                },
+                text -> {
+                    if (text.trim().isEmpty()) return;
+                    LocalSendApp.setAlias(text.trim());
+                    showTab(TAB_SETTINGS);
+                });
+    }
+
+    private void chooseSaveFolder() {
+        List<String> labels = new ArrayList<>();
+        labels.add("Download/LocalSend (default)");
+        final boolean saf = Build.VERSION.SDK_INT >= 21;
+        if (saf) labels.add("Choose a folder…");
+        labels.add("Enter a folder path…");
+        int selected = LocalSendApp.getSaveTreeUri() != null ? 1
+                : LocalSendApp.getCustomSavePath() != null ? (saf ? 2 : 1) : 0;
+        Ui.choose(this, "Save received files to", labels.toArray(new String[0]), selected, i -> {
+            if (i == 0) {
+                LocalSendApp.resetSaveLocation();
+                showTab(TAB_SETTINGS);
+            } else if (saf && i == 1) {
+                pickSaveTree();
+            } else {
+                Ui.prompt(this, "Folder path", LocalSendApp.getSaveDir() != null
+                                ? LocalSendApp.getSaveDir().getAbsolutePath() : "", "/storage/emulated/0/LocalSend",
+                        InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, null, null, path -> {
+                            if (path.trim().isEmpty()) return;
+                            if (LocalSendApp.setCustomSavePath(path)) {
+                                showTab(TAB_SETTINGS);
+                            } else {
+                                Ui.message(this, "Cannot use this folder", "\"" + path.trim()
+                                        + "\" is not writable." + (saf ? "\nTry \"Choose a folder…\" instead." : ""));
+                            }
+                        });
+            }
+        });
+    }
+
+    @android.annotation.TargetApi(21)
+    private void pickSaveTree() {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_SAVE_TREE);
+        } catch (Exception e) {
+            Ui.message(this, "No folder picker", "This device has no folder picker. Enter a path instead.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SAVE_TREE && resultCode == RESULT_OK && data != null && data.getData() != null
+                && Build.VERSION.SDK_INT >= 21) {
+            Uri tree = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(tree,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } catch (Exception e) {
+                Ui.message(this, "Cannot use this folder", Engine.describeError(e));
+                return;
+            }
+            LocalSendApp.setSaveTreeUri(tree.toString());
+            showTab(TAB_SETTINGS);
+        }
+    }
+
+    // ------------------------------------------------------------------ permissions
 
     /** Android 6-10 need WRITE_EXTERNAL_STORAGE for Download/LocalSend (11+ does not). */
     private void requestStorageIfNeeded() {
         if (Build.VERSION.SDK_INT >= 23 && Build.VERSION.SDK_INT <= 29
                 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
         }
     }
@@ -239,855 +812,11 @@ public final class MainActivity extends Activity
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_STORAGE) {
             LocalSendApp.refreshSaveDir();
-            refreshStatus();
-            if (!LocalSendApp.isUsingPublicSaveDir()) {
-                Toast.makeText(this, R.string.storage_denied, Toast.LENGTH_LONG).show();
+            if (!LocalSendApp.isUsingPublicSaveDir() && LocalSendApp.getCustomSavePath() == null
+                    && LocalSendApp.getSaveTreeUri() == null) {
+                Ui.toast(this, "Storage permission denied: files are saved in the app folder");
             }
-        }
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        LocalSendApp.addEngineStateListener(this);
-        // Foreground service keeps the receiver alive while the app is in the background;
-        // it is stopped again when the app is closed (see onDestroy / onTaskRemoved).
-        startEngineService();
-        LocalSendApp.ensureEngine();
-        bindEngine();
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        LocalSendApp.removeEngineStateListener(this);
-        if (engine != null) engine.setListener(null);
-    }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        // Back-pressed out of the app (not a rotation): stop the server, free the ports.
-        if (isFinishing()) {
-            LocalSendApp.shutdown();
-        }
-    }
-
-    @Override
-    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        updateGridColumns();
-    }
-
-    private int gridWidthPx = -1;
-    private int appIconPx;
-
-    /**
-     * At least 4 columns, more on wide screens (~1 per 100dp). The column width is computed
-     * from the grid's real width so the cells always span the full row (no gap at the edges
-     * on tablets), and icons grow with the cells.
-     */
-    private void updateGridColumns() {
-        if (appsGrid == null) return;
-        float d = getResources().getDisplayMetrics().density;
-        int width = appsGrid.getWidth() - appsGrid.getPaddingLeft() - appsGrid.getPaddingRight();
-        if (width <= 0) width = getResources().getDisplayMetrics().widthPixels;
-        gridWidthPx = appsGrid.getWidth();
-        int cols = Math.max(4, (int) (width / d / 100));
-        int spacing = Math.round(4 * d);
-        int colWidth = Math.max(1, (width - spacing * (cols - 1)) / cols);
-        appsGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        appsGrid.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-        appsGrid.setHorizontalSpacing(spacing);
-        appsGrid.setColumnWidth(colWidth);
-        appsGrid.setNumColumns(cols);
-        appIconPx = (int) Math.max(48 * d, Math.min(72 * d, colWidth * 0.55f));
-        if (appAdapter != null) appAdapter.notifyDataSetChanged();
-    }
-
-    private void bindEngine() {
-        engine = LocalSendApp.getEngine();
-        if (engine != null) {
-            engine.setListener(this);
-            autoAccept.setChecked(engine.isAutoAccept());
-        }
-        refreshStatus();
-        refreshDevices();
-        refreshTransfers();
-        refreshOutbox();
-    }
-
-    private void startEngineService() {
-        Intent s = new Intent(this, LocalSendService.class);
-        if (Build.VERSION.SDK_INT >= 26) {
-            startForegroundService(s);
-        } else {
-            startService(s);
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // View binding
-    // ------------------------------------------------------------------
-
-    private void bindViews() {
-        pageSend = findViewById(R.id.page_send);
-        pageReceive = findViewById(R.id.page_receive);
-        pageApps = findViewById(R.id.page_apps);
-        pageSettings = findViewById(R.id.page_settings);
-        tabSend = findViewById(R.id.tab_send);
-        tabReceive = findViewById(R.id.tab_receive);
-        tabApps = findViewById(R.id.tab_apps);
-        tabSettings = findViewById(R.id.tab_settings);
-
-        outboxList = findViewById(R.id.outbox_list);
-        deviceList = findViewById(R.id.device_list);
-        sendStatus = findViewById(R.id.send_status);
-        sendSpeed = findViewById(R.id.send_speed);
-        sendProgress = findViewById(R.id.send_progress);
-        receiveSpeed = findViewById(R.id.receive_speed);
-        receiveProgress = findViewById(R.id.receive_progress);
-        outboxLabel = findViewById(R.id.outbox_label);
-
-        autoAccept = findViewById(R.id.auto_accept);
-        transferList = findViewById(R.id.transfer_list);
-        receiveStatus = findViewById(R.id.receive_status);
-
-        appsGrid = findViewById(R.id.apps_grid);
-        btnAppsSend = findViewById(R.id.btn_apps_send);
-        showSystemApps = findViewById(R.id.check_show_system);
-        appsEmpty = findViewById(R.id.apps_empty);
-
-        editAlias = findViewById(R.id.edit_alias);
-        textSaveDir = findViewById(R.id.text_save_dir);
-        textStatus = findViewById(R.id.text_status);
-    }
-
-    private void showTab(int idx) {
-        pageSend.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
-        pageReceive.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
-        pageApps.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
-        pageSettings.setVisibility(idx == 3 ? View.VISIBLE : View.GONE);
-
-        int sel = 0xFFFDD835, unsel = 0xFFFFFFFF;
-        tabSend.setTextColor(idx == 0 ? sel : unsel);
-        tabReceive.setTextColor(idx == 1 ? sel : unsel);
-        tabApps.setTextColor(idx == 2 ? sel : unsel);
-        tabSettings.setTextColor(idx == 3 ? sel : unsel);
-    }
-
-    // ------------------------------------------------------------------
-    // Send page
-    // ------------------------------------------------------------------
-
-    private void setupSendPage() {
-        findViewById(R.id.btn_add_files).setOnClickListener(v -> pickFiles());
-        findViewById(R.id.btn_add_apps).setOnClickListener(v -> showTab(2));
-        findViewById(R.id.btn_clear).setOnClickListener(v -> {
-            outbox.clear();
-            refreshOutbox();
-        });
-        findViewById(R.id.btn_scan).setOnClickListener(v -> {
-            if (engine != null) engine.discover(3000);
-            Toast.makeText(this, "Scanning…", Toast.LENGTH_SHORT).show();
-        });
-
-        DeviceAdapter deviceAdapter = new DeviceAdapter();
-        deviceList.setAdapter(deviceAdapter);
-        deviceList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                sendToDevice(position);
-            }
-        });
-        this.deviceAdapterRef = deviceAdapter;
-    }
-
-    private DeviceAdapter deviceAdapterRef;
-
-    private void sendToDevice(int position) {
-        if (engine == null) {
-            Toast.makeText(this, R.string.not_running, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (outbox.isEmpty()) {
-            Toast.makeText(this, R.string.toast_empty, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        List<Models.DiscoveredDevice> devs = engine.getDevices();
-        if (position < 0 || position >= devs.size()) return;
-        final Models.DiscoveredDevice target = devs.get(position);
-        if (sendBusy) {
-            Toast.makeText(this, getString(R.string.sending_to, target.alias), Toast.LENGTH_SHORT).show();
-            return;
-        }
-        sendBusy = true;
-        sendStatus.setText(getString(R.string.sending_to, target.alias));
-        sendProgress.setVisibility(View.VISIBLE);
-        sendProgress.setIndeterminate(true);
-        sendSpeed.setVisibility(View.GONE);
-        final long started = android.os.SystemClock.elapsedRealtime();
-        final Models.Progress[] last = new Models.Progress[1];
-        engine.sendFiles(target, new ArrayList<>(outbox), new Engine.SendCallback() {
-            @Override
-            public void onStart() { }
-
-            @Override
-            public void onError(final String msg) {
-                runOnUiThread(() -> {
-                    sendBusy = false;
-                    sendProgress.setVisibility(View.GONE);
-                    sendSpeed.setVisibility(View.GONE);
-                    String text = "Error: " + msg;
-                    sendStatus.setText(text);
-                    showTextDialog(getString(R.string.toast_failed), text);
-                });
-            }
-
-            @Override
-            public void onProgress(int done, int totalFiles) { }
-
-            @Override
-            public void onBytes(final Models.Progress p) {
-                last[0] = p;
-                runOnUiThread(() -> {
-                    if (!sendBusy) return;
-                    sendProgress.setIndeterminate(false);
-                    sendProgress.setProgress(RateMeter.percent(p));
-                    sendStatus.setText(getString(R.string.sending_file, target.alias,
-                            p.currentFile != null ? p.currentFile : "…"));
-                    sendSpeed.setVisibility(View.VISIBLE);
-                    sendSpeed.setText(RateMeter.describe(p));
-                });
-            }
-
-            @Override
-            public void onDone(final int sent, final int totalFiles) {
-                runOnUiThread(() -> {
-                    sendBusy = false;
-                    long ms = Math.max(1, android.os.SystemClock.elapsedRealtime() - started);
-                    Models.Progress p = last[0];
-                    long bytes = p != null ? p.bytesDone : 0;
-                    sendProgress.setIndeterminate(false);
-                    sendProgress.setProgress(1000);
-                    sendSpeed.setVisibility(View.GONE);
-                    sendStatus.setText(getString(R.string.sent_detail, sent, totalFiles,
-                            RateMeter.formatBytes(bytes), formatDuration(ms),
-                            RateMeter.formatBytes(bytes * 1000L / ms)));
-                    Toast.makeText(MainActivity.this, R.string.toast_sent, Toast.LENGTH_SHORT).show();
-                });
-            }
-        });
-    }
-
-    private static String formatDuration(long ms) {
-        long s = ms / 1000;
-        if (s < 1) return ms + " ms";
-        if (s < 60) return String.format(java.util.Locale.US, "%.1f s", ms / 1000f);
-        return (s / 60) + "m " + (s % 60) + "s";
-    }
-
-    private void pickFiles() {
-        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-        intent.setType("*/*");
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        if (Build.VERSION.SDK_INT >= 18) {
-            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        }
-        startActivityForResult(intent, REQ_PICK_FILES);
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_PICK_FILES && resultCode == RESULT_OK && data != null) {
-            if (Build.VERSION.SDK_INT >= 16 && data.getClipData() != null) {
-                android.content.ClipData cd = data.getClipData();
-                for (int i = 0; i < cd.getItemCount(); i++) {
-                    addUri(cd.getItemAt(i).getUri());
-                }
-            } else if (data.getData() != null) {
-                addUri(data.getData());
-            }
-            refreshOutbox();
-        }
-    }
-
-    /**
-     * Adds a picked/shared file. The content is streamed straight from the provider when
-     * sending (no copy into the cache), so huge videos work and nothing is duplicated.
-     */
-    private boolean addUri(Uri uri) {
-        if (uri == null) return false;
-        String name = null;
-        long size = -1;
-        String err = null;
-        try {
-            if (Build.VERSION.SDK_INT >= 19) {
-                // Keep access across restarts where the provider allows it (documents UI).
-                try {
-                    getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                } catch (Exception ignored) { }
-            }
-            if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getPath() != null) {
-                File f = new File(uri.getPath());
-                name = f.getName();
-                if (f.isFile()) size = f.length();
-            } else {
-                Cursor c = null;
-                try {
-                    c = getContentResolver().query(uri, null, null, null, null);
-                    if (c != null && c.moveToFirst()) {
-                        int ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                        if (ni >= 0 && !c.isNull(ni)) name = c.getString(ni);
-                        int si = c.getColumnIndex(OpenableColumns.SIZE);
-                        if (si >= 0 && !c.isNull(si)) size = c.getLong(si);
-                    }
-                } catch (Exception e) {
-                    // Some providers don't support query(); fall back to the URI itself.
-                } finally {
-                    if (c != null) c.close();
-                }
-            }
-            if (name == null || name.trim().isEmpty()) name = uri.getLastPathSegment();
-            if (name == null || name.trim().isEmpty()) name = "file";
-            name = name.replace('/', '_').replace('\\', '_');
-            // Probe now so the user sees a real error immediately instead of at send time.
-            InputStream is = getContentResolver().openInputStream(uri);
-            if (is == null) throw new java.io.IOException("Provider returned no data stream");
-            is.close();
-        } catch (Exception e) {
-            err = Engine.describeError(e);
-        }
-        if (err != null) {
-            showTextDialog(getString(R.string.error_title), getString(R.string.read_failed,
-                    name != null ? name : String.valueOf(uri), err) + "\n\nURI: " + uri);
-            return false;
-        }
-        String mime = null;
-        try {
-            mime = getContentResolver().getType(uri);
-        } catch (Exception ignored) { }
-        outbox.add(Models.OutboxItem.forUri(uri.toString(), name, size, mime));
-        return true;
-    }
-
-    private void refreshOutbox() {
-        outboxLabel.setText(outbox.isEmpty()
-                ? getString(R.string.outbox_empty)
-                : "Outbox (" + outbox.size() + ")");
-        if (outboxAdapter != null) outboxAdapter.notifyDataSetChanged();
-    }
-
-    // ------------------------------------------------------------------
-    // Receive page
-    // ------------------------------------------------------------------
-
-    private void setupReceivePage() {
-        autoAccept.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                if (engine != null) engine.setAutoAccept(isChecked);
-                LocalSendApp.setAutoAccept(isChecked);
-            }
-        });
-
-        Button enableInstall = findViewById(R.id.btn_enable_install);
-        if (Build.VERSION.SDK_INT >= 26) {
-            enableInstall.setVisibility(View.VISIBLE);
-            enableInstall.setOnClickListener(v -> ApkUtils.openInstallSettings(this));
-        } else {
-            enableInstall.setVisibility(View.GONE);
-        }
-    }
-
-    private void refreshTransfers() {
-        transferItems.clear();
-        transferItems.addAll(pendingList);
-        if (engine != null) transferItems.addAll(engine.getTransfers());
-        if (transferAdapter != null) transferAdapter.notifyDataSetChanged();
-    }
-
-    // ------------------------------------------------------------------
-    // Apps page
-    // ------------------------------------------------------------------
-
-    private void setupAppsPage() {
-        btnAppsSend.setOnClickListener(v -> {
-            if (selectedPackages.isEmpty()) {
-                Toast.makeText(this, "Select apps first", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            outbox.clear();
-            for (Models.AppEntry e : apps) {
-                if (selectedPackages.contains(e.packageName)) {
-                    outbox.add(new Models.OutboxItem(
-                            Models.OutboxItem.TYPE_APP, null, e.packageName, e.label));
-                }
-            }
-            selectedPackages.clear();
-            if (appAdapter != null) appAdapter.notifyDataSetChanged();
-            updateAppsButton();
-            refreshOutbox();
-            showTab(0);
-            Toast.makeText(this, "Apps added — pick a device to send", Toast.LENGTH_SHORT).show();
-        });
-
-        showSystemApps.setChecked(getSharedPreferences("localsend", MODE_PRIVATE)
-                .getBoolean("showSystemApps", false));
-        showSystemApps.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton b, boolean checked) {
-                getSharedPreferences("localsend", MODE_PRIVATE).edit()
-                        .putBoolean("showSystemApps", checked).apply();
-                loadApps();
-            }
-        });
-
-        appsGrid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                Models.AppEntry e = apps.get(position);
-                if (!selectedPackages.remove(e.packageName)) selectedPackages.add(e.packageName);
-                appAdapter.notifyDataSetChanged();
-                updateAppsButton();
-            }
-        });
-        appsGrid.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
-            @Override
-            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
-                Models.AppEntry e = apps.get(position);
-                Toast.makeText(MainActivity.this, e.label + "\n" + e.packageName + "\n"
-                        + formatSize(e.size) + (e.split ? " · split APK" : ""), Toast.LENGTH_LONG).show();
-                return true;
-            }
-        });
-    }
-
-    private void updateAppsButton() {
-        int n = selectedPackages.size();
-        btnAppsSend.setText(n == 0 ? getString(R.string.apps_send_none) : getString(R.string.apps_send_n, n));
-        btnAppsSend.setEnabled(n > 0);
-    }
-
-    private static String formatSize(long b) {
-        if (b >= 1024L * 1024L) return String.format(java.util.Locale.US, "%.1f MB", b / (1024f * 1024f));
-        return (b / 1024) + " KB";
-    }
-
-    private void loadApps() {
-        final boolean includeSystem = showSystemApps != null && showSystemApps.isChecked();
-        final int gen = ++appsLoadGen;
-        appsEmpty.setText(R.string.apps_loading);
-        appsEmpty.setVisibility(View.VISIBLE);
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final List<Models.AppEntry> list =
-                        ApkUtils.getInstalledApps(MainActivity.this, includeSystem);
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (gen != appsLoadGen) return;
-                        apps.clear();
-                        apps.addAll(list);
-                        // Drop selections that are no longer visible.
-                        Set<String> visible = new HashSet<>();
-                        for (Models.AppEntry e : list) visible.add(e.packageName);
-                        selectedPackages.retainAll(visible);
-                        if (appAdapter != null) appAdapter.notifyDataSetChanged();
-                        appsEmpty.setText(R.string.apps_none);
-                        appsEmpty.setVisibility(apps.isEmpty() ? View.VISIBLE : View.GONE);
-                        updateAppsButton();
-                    }
-                });
-            }
-        }, "load-apps").start();
-    }
-
-    // ------------------------------------------------------------------
-    // Settings page
-    // ------------------------------------------------------------------
-
-    private void setupSettingsPage() {
-        editAlias.setText(LocalSendApp.getAlias());
-
-        findViewById(R.id.btn_save_alias).setOnClickListener(v -> {
-            String a = editAlias.getText().toString().trim();
-            if (!a.isEmpty()) {
-                LocalSendApp.setAlias(a);
-                Toast.makeText(this, "Name saved", Toast.LENGTH_SHORT).show();
-                refreshStatus();
-            }
-        });
-
-        findViewById(R.id.btn_restart).setOnClickListener(v -> {
-            LocalSendApp.stopEngine();
-            LocalSendApp.ensureEngine();
-            bindEngine();
-        });
-    }
-
-    private void refreshDevices() {
-        if (deviceAdapterRef != null) deviceAdapterRef.notifyDataSetChanged();
-    }
-
-    private void refreshStatus() {
-        if (engine != null && engine.isRunning()) {
-            String ip = engine.getLocalIp();
-            textStatus.setText(getString(R.string.running_on, ip, engine.getListenPort())
-                    + "\nFingerprint: " + engine.getFingerprint().substring(0, 16) + "…"
-                    + "\nSave folder: " + LocalSendApp.getSaveDir().getAbsolutePath());
-        } else if (LocalSendApp.isStarting()) {
-            textStatus.setText(R.string.starting);
-        } else if (LocalSendApp.getLastError() != null) {
-            textStatus.setText(getString(R.string.start_failed, LocalSendApp.getLastError()));
-        } else {
-            textStatus.setText(R.string.not_running);
-        }
-        if (LocalSendApp.getSaveDir() != null) {
-            textSaveDir.setText(LocalSendApp.getSaveDir().getAbsolutePath());
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Engine.EngineListener
-    // ------------------------------------------------------------------
-
-    @Override
-    public void onDevicesChanged() {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                if (deviceAdapterRef != null) deviceAdapterRef.notifyDataSetChanged();
-            }
-        });
-    }
-
-    @Override
-    public void onEngineStateChanged() {
-        if (engine != null && engine != LocalSendApp.getEngine()) engine.setListener(null);
-        bindEngine();
-    }
-
-    @Override
-    public void onStatusChanged() {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                refreshStatus();
-            }
-        });
-    }
-
-    @Override
-    public void onIncomingRequest(final Models.PendingRequest req) {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                pendingList.add(req);
-                refreshTransfers();
-                // auto-remove if it times out unanswered
-                final int pos = pendingList.indexOf(req);
-                new android.os.Handler().postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (pendingList.contains(req)) {
-                            pendingList.remove(req);
-                            refreshTransfers();
-                        }
-                    }
-                }, 32000);
-            }
-        });
-    }
-
-    @Override
-    public void onTransferComplete(final Models.ReceivedTransfer t) {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                refreshTransfers();
-                receiveStatus.setText("Received from " + t.senderName);
-            }
-        });
-    }
-
-    @Override
-    public void onReceiveProgress(final Models.Progress p) {
-        // Already dispatched on the main thread by the engine.
-        if (p == null) {
-            receiveProgress.setVisibility(View.GONE);
-            receiveSpeed.setVisibility(View.GONE);
-            return;
-        }
-        receiveProgress.setVisibility(View.VISIBLE);
-        receiveProgress.setProgress(RateMeter.percent(p));
-        receiveStatus.setText(getString(R.string.receiving_from, p.peer,
-                p.currentFile != null ? p.currentFile : "…"));
-        receiveSpeed.setVisibility(View.VISIBLE);
-        receiveSpeed.setText(RateMeter.describe(p));
-    }
-
-    @Override
-    public void onFileReceived(Models.ReceivedTransfer t, Models.ReceivedFile f) {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                refreshTransfers();
-            }
-        });
-    }
-
-    // ------------------------------------------------------------------
-    // Transfer actions
-    // ------------------------------------------------------------------
-
-    void onAcceptRequest(String id) {
-        if (engine != null) engine.acceptRequest(id);
-        removePending(id);
-    }
-
-    void onDeclineRequest(String id) {
-        if (engine != null) engine.declineRequest(id);
-        removePending(id);
-    }
-
-    private void removePending(String id) {
-        for (int i = 0; i < pendingList.size(); i++) {
-            if (pendingList.get(i).id.equals(id)) {
-                pendingList.remove(i);
-                break;
-            }
-        }
-        refreshTransfers();
-    }
-
-    void onInstallTransfer(Models.ReceivedTransfer t) {
-        List<File> apks = new ArrayList<>();
-        for (Models.ReceivedFile f : t.files) {
-            if (f.name.toLowerCase().endsWith(".apk")) apks.add(f.file);
-        }
-        if (apks.isEmpty()) {
-            Toast.makeText(this, "No APK files in this transfer", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= 26 && !ApkUtils.canInstallPackages(this)) {
-            ApkUtils.openInstallSettings(this);
-            Toast.makeText(this, R.string.toast_need_permission, Toast.LENGTH_LONG).show();
-            return;
-        }
-        ApkUtils.installSplit(this, apks, new ApkUtils.InstallResult() {
-            @Override
-            public void onResult(boolean success, String message) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (success) {
-                            Toast.makeText(MainActivity.this, R.string.toast_install_ok, Toast.LENGTH_LONG).show();
-                        } else {
-                            showTextDialog(getString(R.string.toast_install_fail),
-                                    message != null ? message : getString(R.string.toast_install_fail));
-                        }
-                    }
-                });
-            }
-        });
-    }
-
-    void onOpenTransfer(Models.ReceivedTransfer t) {
-        if (!t.files.isEmpty()) {
-            Toast.makeText(this, "Saved to: " + t.files.get(0).file.getParent(), Toast.LENGTH_LONG).show();
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Adapters
-    // ------------------------------------------------------------------
-
-    private final class DeviceAdapter extends BaseAdapter {
-        @Override
-        public int getCount() {
-            return engine == null ? 0 : engine.getDevices().size();
-        }
-
-        @Override
-        public Object getItem(int position) {
-            return engine.getDevices().get(position);
-        }
-
-        @Override
-        public long getItemId(int position) {
-            return position;
-        }
-
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            if (convertView == null) {
-                convertView = LayoutInflater.from(MainActivity.this)
-                        .inflate(R.layout.list_item_device, parent, false);
-            }
-            Models.DiscoveredDevice d = engine.getDevices().get(position);
-            ((TextView) convertView.findViewById(R.id.device_name)).setText(d.alias);
-            String sub = d.ip + ":" + d.port + "  (" + d.deviceType + ", " + d.deviceModel + ")";
-            ((TextView) convertView.findViewById(R.id.device_sub)).setText(sub);
-            ((TextView) convertView.findViewById(R.id.device_fp))
-                    .setText("fp: " + (d.fingerprint.length() > 16 ? d.fingerprint.substring(0, 16) : d.fingerprint));
-            return convertView;
-        }
-    }
-
-    private final class OutboxAdapter extends BaseAdapter {
-        @Override
-        public int getCount() {
-            return outbox.size();
-        }
-
-        @Override
-        public Object getItem(int position) {
-            return outbox.get(position);
-        }
-
-        @Override
-        public long getItemId(int position) {
-            return position;
-        }
-
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            if (convertView == null) {
-                convertView = new TextView(MainActivity.this);
-                ((TextView) convertView).setPadding(12, 12, 12, 12);
-            }
-            ((TextView) convertView).setText("• " + outbox.get(position).displayName());
-            return convertView;
-        }
-    }
-
-    private final class AppAdapter extends BaseAdapter {
-        @Override
-        public int getCount() {
-            return apps.size();
-        }
-
-        @Override
-        public Object getItem(int position) {
-            return apps.get(position);
-        }
-
-        @Override
-        public long getItemId(int position) {
-            return position;
-        }
-
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            if (convertView == null) {
-                convertView = LayoutInflater.from(MainActivity.this)
-                        .inflate(R.layout.grid_item_app, parent, false);
-            }
-            final Models.AppEntry e = apps.get(position);
-            boolean sel = selectedPackages.contains(e.packageName);
-            ImageView icon = convertView.findViewById(R.id.app_icon);
-            icon.setImageDrawable(e.icon);
-            if (appIconPx > 0) {
-                ViewGroup.LayoutParams lp = icon.getLayoutParams();
-                if (lp.width != appIconPx) {
-                    lp.width = appIconPx;
-                    lp.height = appIconPx;
-                    icon.setLayoutParams(lp);
-                    View frame = (View) icon.getParent();
-                    ViewGroup.LayoutParams flp = frame.getLayoutParams();
-                    int extra = Math.round(10 * getResources().getDisplayMetrics().density);
-                    flp.width = appIconPx + extra;
-                    flp.height = appIconPx + extra;
-                    frame.setLayoutParams(flp);
-                }
-            }
-            ((TextView) convertView.findViewById(R.id.app_label)).setText(e.label);
-            ((TextView) convertView.findViewById(R.id.app_size)).setText(formatSize(e.size));
-            convertView.findViewById(R.id.app_badge).setVisibility(e.split ? View.VISIBLE : View.GONE);
-            convertView.findViewById(R.id.app_check).setVisibility(sel ? View.VISIBLE : View.GONE);
-            convertView.setBackgroundColor(sel ? 0xFFB2DFDB : 0x00000000);
-            return convertView;
-        }
-    }
-
-    private final class TransferAdapter extends BaseAdapter {
-        @Override
-        public int getCount() {
-            return transferItems.size();
-        }
-
-        @Override
-        public Object getItem(int position) {
-            return transferItems.get(position);
-        }
-
-        @Override
-        public long getItemId(int position) {
-            return position;
-        }
-
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            if (convertView == null) {
-                convertView = LayoutInflater.from(MainActivity.this)
-                        .inflate(R.layout.list_item_transfer, parent, false);
-            }
-            final Object item = transferItems.get(position);
-            TextView title = convertView.findViewById(R.id.tr_title);
-            TextView files = convertView.findViewById(R.id.tr_files);
-            Button accept = convertView.findViewById(R.id.tr_accept);
-            Button decline = convertView.findViewById(R.id.tr_decline);
-            Button install = convertView.findViewById(R.id.tr_install);
-            Button open = convertView.findViewById(R.id.tr_open);
-
-            if (item instanceof Models.PendingRequest) {
-                final Models.PendingRequest pr = (Models.PendingRequest) item;
-                title.setText(getString(R.string.incoming_from, pr.senderName, pr.senderIp));
-                files.setText(fileNamesFromJson(pr.files));
-                accept.setVisibility(View.VISIBLE);
-                decline.setVisibility(View.VISIBLE);
-                install.setVisibility(View.GONE);
-                open.setVisibility(View.GONE);
-                accept.setOnClickListener(v -> onAcceptRequest(pr.id));
-                decline.setOnClickListener(v -> onDeclineRequest(pr.id));
-            } else if (item instanceof Models.ReceivedTransfer) {
-                final Models.ReceivedTransfer t = (Models.ReceivedTransfer) item;
-                title.setText("From " + t.senderName);
-                StringBuilder sb = new StringBuilder();
-                for (Models.ReceivedFile f : t.files) {
-                    sb.append(f.name).append(" (" + (f.size / 1024) + " KB)\n");
-                }
-                files.setText(sb.toString().trim());
-                accept.setVisibility(View.GONE);
-                decline.setVisibility(View.GONE);
-                boolean hasApk = false;
-                for (Models.ReceivedFile f : t.files) {
-                    if (f.name.toLowerCase().endsWith(".apk")) hasApk = true;
-                }
-                install.setVisibility(hasApk ? View.VISIBLE : View.GONE);
-                open.setVisibility(View.VISIBLE);
-                install.setOnClickListener(v -> onInstallTransfer(t));
-                open.setOnClickListener(v -> onOpenTransfer(t));
-            }
-            return convertView;
-        }
-
-        private String fileNamesFromJson(JSONObject files) {
-            StringBuilder sb = new StringBuilder();
-            try {
-                Iterator<String> it = files.keys();
-                while (it.hasNext()) {
-                    String k = it.next();
-                    JSONObject m = files.getJSONObject(k);
-                    sb.append(m.optString("fileName", k)).append("\n");
-                }
-            } catch (Exception e) {
-                sb.append("(unknown)");
-            }
-            return sb.toString().trim();
+            if (tab == TAB_SETTINGS) showTab(TAB_SETTINGS);
         }
     }
 }
