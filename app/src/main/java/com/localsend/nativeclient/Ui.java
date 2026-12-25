@@ -81,15 +81,51 @@ public final class Ui {
         return new LinearLayout.LayoutParams(w, h, weight);
     }
 
+    /** Margins in dp; {@code l} / {@code r} are start / end (mirrored for right-to-left). */
     public static LinearLayout.LayoutParams lpm(Context c, int w, int h, int l, int t, int r, int b) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
         p.setMargins(dp(c, l), dp(c, t), dp(c, r), dp(c, b));
+        marginStart(p, dp(c, l));
+        marginEnd(p, dp(c, r));
         return p;
     }
 
+    /** Start margin in px (left in LTR, right in RTL). */
+    @TargetApi(17)
+    public static void marginStart(ViewGroup.MarginLayoutParams p, int px) {
+        p.leftMargin = px;
+        if (Build.VERSION.SDK_INT >= 17) p.setMarginStart(px);
+    }
+
+    /** End margin in px (right in LTR, left in RTL). */
+    @TargetApi(17)
+    public static void marginEnd(ViewGroup.MarginLayoutParams p, int px) {
+        p.rightMargin = px;
+        if (Build.VERSION.SDK_INT >= 17) p.setMarginEnd(px);
+    }
+
+    /** Padding in dp; {@code l} / {@code r} are start / end (mirrored for right-to-left). */
+    @TargetApi(17)
     public static void pad(View v, int l, int t, int r, int b) {
         Context c = v.getContext();
-        v.setPadding(dp(c, l), dp(c, t), dp(c, r), dp(c, b));
+        if (Build.VERSION.SDK_INT >= 17) {
+            v.setPaddingRelative(dp(c, l), dp(c, t), dp(c, r), dp(c, b));
+        } else {
+            v.setPadding(dp(c, l), dp(c, t), dp(c, r), dp(c, b));
+        }
+    }
+
+    /** True if the view is laid out right-to-left (Android 4.2+ with an RTL language). */
+    @TargetApi(17)
+    public static boolean isRtl(View v) {
+        return Build.VERSION.SDK_INT >= 17 && v.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+    }
+
+    /** Keeps technical text (paths, addresses, fingerprints) left-to-right inside RTL screens. */
+    @TargetApi(17)
+    public static TextView ltr(TextView t) {
+        if (Build.VERSION.SDK_INT >= 17) t.setTextDirection(View.TEXT_DIRECTION_LTR);
+        return t;
     }
 
     public static View space(Context c, int dpH) {
@@ -177,7 +213,14 @@ public final class Ui {
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
+        localeDirection(t);
         return t;
+    }
+
+    /** In RTL languages paragraphs follow the UI direction, so mixed text aligns to the start. */
+    @TargetApi(17)
+    static void localeDirection(TextView t) {
+        if (Build.VERSION.SDK_INT >= 17 && L.rtl()) t.setTextDirection(View.TEXT_DIRECTION_LOCALE);
     }
 
     public static TextView bold(Context c, CharSequence s, float sp, int color) {
@@ -201,9 +244,15 @@ public final class Ui {
         return t;
     }
 
+    /** Arrows that point "forward" / "back" and must be mirrored in right-to-left layouts. */
+    static boolean directional(int res) {
+        return res == R.drawable.ic_back || res == R.drawable.ic_chevron_right || res == R.drawable.ic_send;
+    }
+
     public static ImageView icon(Context c, int res, int color, int sizeDp) {
         ImageView iv = new ImageView(c);
         iv.setImageResource(res);
+        if (Build.VERSION.SDK_INT >= 17 && L.rtl() && directional(res)) iv.setScaleX(-1f);
         iv.setColorFilter(color, PorterDuff.Mode.SRC_IN);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setLayoutParams(lp(dp(c, sizeDp), dp(c, sizeDp)));
@@ -380,7 +429,8 @@ public final class Ui {
                 paint.setStyle(Paint.Style.FILL);
             }
             float knob = checked ? r - dp(getContext(), 4) : r - dp(getContext(), 8);
-            float cx = checked ? w - r : r;
+            boolean on = checked != isRtl(this); // knob sits at the end when checked
+            float cx = on ? w - r : r;
             paint.setColor(checked ? p.onPrimary : p.outline);
             canvas.drawCircle(cx, h / 2f, knob, paint);
         }
@@ -434,11 +484,14 @@ public final class Ui {
                 float pos = t / 1400f;
                 float seg = w * 0.3f;
                 float x = -seg + (w + seg) * pos;
+                if (isRtl(this)) x = w - seg - x;
                 rect.set(Math.max(0, x), 0, Math.min(w, x + seg), h);
                 canvas.drawRoundRect(rect, r, r, paint);
                 postInvalidateDelayed(16);
             } else if (progress > 0) {
-                rect.set(0, 0, Math.max(h, w * progress / 1000f), h);
+                float len = Math.max(h, w * progress / 1000f);
+                if (isRtl(this)) rect.set(w - len, 0, w, h);
+                else rect.set(0, 0, len, h);
                 canvas.drawRoundRect(rect, r, r, paint);
             }
         }
@@ -466,6 +519,7 @@ public final class Ui {
         }
         root.addView(content, lp(MATCH, WRAP));
         d.setContentView(root);
+        L.applyDirection(root);
         Window w = d.getWindow();
         if (w != null) {
             boolean wide = a.getResources().getConfiguration().smallestScreenWidthDp >= 600;
@@ -490,7 +544,7 @@ public final class Ui {
         pad(row, 16, 8, 16, 8);
         for (View b : buttons) {
             LinearLayout.LayoutParams lp = lp(WRAP, WRAP);
-            lp.leftMargin = dp(c, 8);
+            marginStart(lp, dp(c, 8));
             row.addView(b, lp);
         }
         return row;
@@ -512,8 +566,8 @@ public final class Ui {
         box.addView(sv, lp(MATCH, WRAP));
         final Dialog[] d = new Dialog[1];
         box.addView(buttonRow(a,
-                button(a, "Copy", BTN_TEXT, v -> copy(a, msg)),
-                button(a, "Close", BTN_TEXT, v -> d[0].dismiss())));
+                button(a, L.s(R.string.copy), BTN_TEXT, v -> copy(a, msg)),
+                button(a, L.s(R.string.close), BTN_TEXT, v -> d[0].dismiss())));
         d[0] = sheet(a, title, box);
         d[0].show();
     }
@@ -527,7 +581,7 @@ public final class Ui {
         }
         final Dialog[] d = new Dialog[1];
         box.addView(buttonRow(a,
-                button(a, "Cancel", BTN_TEXT, v -> d[0].dismiss()),
+                button(a, L.s(R.string.cancel), BTN_TEXT, v -> d[0].dismiss()),
                 button(a, ok, BTN_FILLED, v -> {
                     d[0].dismiss();
                     onOk.run();
@@ -553,8 +607,8 @@ public final class Ui {
         box.addView(e, lpm(a, MATCH, WRAP, 24, 0, 24, 8));
         final Dialog[] d = new Dialog[1];
         LinearLayout row = buttonRow(a,
-                button(a, "Cancel", BTN_TEXT, v -> d[0].dismiss()),
-                button(a, "OK", BTN_FILLED, v -> {
+                button(a, L.s(R.string.cancel), BTN_TEXT, v -> d[0].dismiss()),
+                button(a, L.s(R.string.ok), BTN_FILLED, v -> {
                     d[0].dismiss();
                     ok.onText(e.getText().toString());
                 }));
@@ -607,7 +661,7 @@ public final class Ui {
         ClipboardManager cm = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("LocalSend", text));
-            toast(c, "Copied to clipboard");
+            toast(c, L.s(R.string.copied));
         }
     }
 
@@ -626,9 +680,9 @@ public final class Ui {
             return android.text.format.DateFormat.getTimeFormat(c).format(new Date(t));
         }
         if (System.currentTimeMillis() - t < 6L * 24 * 3600 * 1000) {
-            return new java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(new Date(t));
+            return new java.text.SimpleDateFormat("EEE", L.locale()).format(new Date(t));
         }
-        return DateFormat.getDateInstance(DateFormat.SHORT).format(new Date(t));
+        return DateFormat.getDateInstance(DateFormat.SHORT, L.locale()).format(new Date(t));
     }
 
     public static String size(long bytes) {

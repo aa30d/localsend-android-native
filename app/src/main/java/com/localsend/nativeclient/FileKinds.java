@@ -17,7 +17,7 @@ public final class FileKinds {
     public static final int COUNT = 7; // kinds a received file can have
 
     private static final String[] FOLDERS = {"Images", "Videos", "Audio", "Documents", "Apps", "Archives", "Other"};
-    private static final String[] LABELS = {"Images", "Videos", "Audio", "Documents", "Apps", "Archives", "Other", "Folders"};
+    // Labels are localized: string-array "kind_labels", same order as the kinds.
 
     private static final String IMG = " jpg jpeg png gif webp heic heif bmp svg tif tiff avif ico raw dng ";
     private static final String VID = " mp4 mkv webm avi mov 3gp m4v wmv flv ts mpeg mpg ";
@@ -66,7 +66,8 @@ public final class FileKinds {
     }
 
     public static String label(int kind) {
-        return LABELS[kind >= 0 && kind < LABELS.length ? kind : OTHER];
+        String[] labels = L.array(R.array.kind_labels);
+        return labels[kind >= 0 && kind < labels.length ? kind : OTHER];
     }
 
     public static int icon(int kind) {

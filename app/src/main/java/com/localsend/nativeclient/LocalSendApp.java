@@ -33,6 +33,7 @@ public final class LocalSendApp extends Application {
     public void onCreate() {
         super.onCreate();
         app = this;
+        L.init(this);
 
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         alias = sp.getString("alias", null);
@@ -52,6 +53,17 @@ public final class LocalSendApp extends Application {
         saveDir = resolveSaveDir(this);
         // The engine is started by MainActivity (and stopped when the app is closed),
         // never just because the process was created.
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        L.onSystemConfigurationChanged(newConfig);
+    }
+
+    /** Application context (for helpers without an Activity). */
+    static android.content.Context context() {
+        return app;
     }
 
     public static String getAlias() {

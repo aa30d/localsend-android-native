@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    android:versionCode="2"
-    android:versionName="2.0">
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Networking: LocalSend uses UDP multicast discovery + HTTPS transfer. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -14,14 +12,27 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
-    <!-- Save received files to the public Download/LocalSend folder. Only needed up to
-         Android 10; Android 11+ lets apps create files in Download/ without permission. -->
+    <!-- Storage. Writing to Download/LocalSend needs WRITE only up to Android 10 (11+ lets apps
+         create files in Download/). Reading: photos / videos / music for the Media tab
+         (READ_EXTERNAL_STORAGE up to 12, READ_MEDIA_* on 13+) and, for the Files tab's folder
+         browser on Android 11+, "All files access" (MANAGE_EXTERNAL_STORAGE, granted in Settings). -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29" />
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+
+    <!-- QR code scanner (optional hardware). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <!-- Required on Android 8.0+ to install packages (split APKs included). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -91,6 +102,11 @@
             android:exported="false"
             android:configChanges="keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize"
             android:windowSoftInputMode="adjustResize|stateHidden" />
+        <activity
+            android:name=".ScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize" />
         <activity
             android:name=".ReceivedFilesActivity"
             android:exported="false"

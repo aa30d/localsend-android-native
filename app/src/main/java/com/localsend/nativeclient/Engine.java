@@ -209,7 +209,7 @@ public final class Engine {
                                 return;
                             }
                         }
-                        err = "The device answered but did not identify itself.";
+                        err = L.s(R.string.err_no_identity);
                         break;
                     }
                     if (err == null) err = r.code == -1 ? r.body : "HTTP " + r.code;
@@ -382,7 +382,7 @@ public final class Engine {
             for (NetworkInterface nif : Collections.list(en)) {
                 try {
                     if (!nif.isUp() || nif.isLoopback() || !nif.supportsMulticast()) continue;
-                    String n = nif.getName() == null ? "" : nif.getName().toLowerCase();
+                    String n = nif.getName() == null ? "" : nif.getName().toLowerCase(java.util.Locale.US);
                     // Skip cellular / VPN / tunnel links: multicast never reaches the LAN there.
                     if (n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("tun")
                             || n.startsWith("ppp") || n.startsWith("dummy") || n.startsWith("ipsec")) continue;
@@ -1246,7 +1246,7 @@ public final class Engine {
 
     private static String toHex(byte[] d) {
         StringBuilder sb = new StringBuilder();
-        for (byte b : d) sb.append(String.format("%02x", b));
+        for (byte b : d) sb.append(String.format(java.util.Locale.US, "%02x", b));
         return sb.toString();
     }
 
@@ -1282,7 +1282,7 @@ public final class Engine {
                 try {
                     List<Models.FileSpec> specs = expand(items);
                     if (specs.isEmpty()) {
-                        if (cb != null) cb.onError("Nothing to send.");
+                        if (cb != null) cb.onError(L.s(R.string.err_nothing_to_send));
                         return;
                     }
                     if (cb != null) cb.onStart();
@@ -1325,22 +1325,22 @@ public final class Engine {
                             if (cb != null) cb.onDone(specs.size(), specs.size());
                             return;
                         case 401:
-                            if (cb != null) cb.onError("Receiver requires a PIN (not supported yet).");
+                            if (cb != null) cb.onError(L.s(R.string.err_pin));
                             return;
                         case 403:
-                            if (cb != null) cb.onError("Transfer declined by receiver.");
+                            if (cb != null) cb.onError(L.s(R.string.err_declined));
                             return;
                         case 409:
-                            if (cb != null) cb.onError("Receiver is busy with another transfer.");
+                            if (cb != null) cb.onError(L.s(R.string.err_busy));
                             return;
                         case 429:
-                            if (cb != null) cb.onError("Receiver: too many requests, try again later.");
+                            if (cb != null) cb.onError(L.s(R.string.err_too_many));
                             return;
                         case -1:
-                            if (cb != null) cb.onError("Cannot reach " + target.alias + ": " + resp.body);
+                            if (cb != null) cb.onError(L.s(R.string.cannot_reach, target.alias) + ": " + resp.body);
                             return;
                         default:
-                            if (cb != null) cb.onError("prepare-upload failed (HTTP " + resp.code + ")");
+                            if (cb != null) cb.onError(L.s(R.string.err_prepare, String.valueOf(resp.code)));
                             return;
                     }
 
@@ -1376,10 +1376,10 @@ public final class Engine {
                             sent++;
                             meter.fileDone();
                         } else if (st == 403 || st == 409) {
-                            if (cb != null) cb.onError("Receiver aborted the transfer (HTTP " + st + ").");
+                            if (cb != null) cb.onError(L.s(R.string.err_aborted, String.valueOf(st)));
                             return;
                         } else {
-                            if (cb != null) cb.onError("Upload of " + fs.name + " failed (HTTP " + st + ").");
+                            if (cb != null) cb.onError(L.s(R.string.err_upload, fs.name, String.valueOf(st)));
                             return;
                         }
                         if (cb != null) {
@@ -1440,6 +1440,10 @@ public final class Engine {
                             ? (sane + ".apk")
                             : (sane + "-" + a.splitName);
                     out.add(new Models.FileSpec(f, name, f.length(), "application/vnd.android.package-archive"));
+                }
+                // Expansion files keep their standard names so the receiver can put them back.
+                for (File obb : ApkUtils.obbFiles(it.packageName)) {
+                    out.add(new Models.FileSpec(obb, obb.getName(), obb.length(), "application/octet-stream"));
                 }
             }
         }

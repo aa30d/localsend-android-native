@@ -63,8 +63,7 @@ public final class SendActivity extends BaseActivity {
 
     private static final int REQ_PICK_FILES = 1;
     private static final int REQ_PICK_FOLDER = 3;
-    private static final int REQ_PERM_MEDIA = 5;
-    private static final int REQ_PERM_FILES = 6;
+    
 
     private String targetKey;
     private int tab = TAB_APPS;
@@ -145,7 +144,7 @@ public final class SendActivity extends BaseActivity {
         searching = false;
         barHolder.removeAllViews();
         String name = targetName();
-        barHolder.addView(topBar(name != null ? "Send to " + name : "Select files", true,
+        barHolder.addView(topBar(name != null ? L.s(R.string.send_to_name, name) : L.s(R.string.select_files), true,
                 actionIcon(R.drawable.ic_search, v -> openSearch())));
     }
 
@@ -155,7 +154,8 @@ public final class SendActivity extends BaseActivity {
         LinearLayout bar = Ui.hbox(this);
         Ui.pad(bar, 4, 8, 8, 8);
         bar.addView(Ui.iconButton(this, R.drawable.ic_back, p.onSurface, v -> closeSearch()));
-        searchField = Ui.field(this, tab == TAB_APPS ? "Search apps" : tab == TAB_MEDIA ? "Search media" : "Search in this folder");
+        searchField = Ui.field(this, L.s(tab == TAB_APPS ? R.string.search_apps : tab == TAB_MEDIA ? R.string.search_media
+                : R.string.search_folder));
         searchField.setText(query);
         searchField.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
@@ -200,14 +200,16 @@ public final class SendActivity extends BaseActivity {
 
     private View buildTabs() {
         LinearLayout tabs = Ui.hbox(this);
-        String[] labels = {"Apps", "Media", "Files", "Text"};
+        String[] labels = {L.s(R.string.tab_apps), L.s(R.string.tab_media), L.s(R.string.tab_files),
+                L.s(R.string.tab_text)};
         for (int i = 0; i < 4; i++) {
             final int idx = i;
             LinearLayout t = Ui.vbox(this);
             t.setGravity(Gravity.CENTER_HORIZONTAL);
-            tabLabels[i] = Ui.bold(this, labels[i], 14, p.onSurfaceVariant);
-            Ui.pad(tabLabels[i], 0, 12, 0, 10);
-            t.addView(tabLabels[i]);
+            tabLabels[i] = Ui.oneLine(Ui.bold(this, labels[i], 14, p.onSurfaceVariant));
+            tabLabels[i].setGravity(Gravity.CENTER);
+            Ui.pad(tabLabels[i], 4, 12, 4, 10);
+            t.addView(tabLabels[i], Ui.lp(Ui.MATCH, Ui.WRAP));
             tabLines[i] = new View(this);
             t.addView(tabLines[i], Ui.lp(Ui.dp(this, 40), Ui.dp(this, 3)));
             Ui.clickable(t, Color.TRANSPARENT, 0, v -> showTab(idx));
@@ -245,19 +247,20 @@ public final class SendActivity extends BaseActivity {
         bottomBar = Ui.hbox(this);
         bottomBar.setBackgroundColor(p.surfaceContainer);
         Ui.pad(bottomBar, 16, 10, 16, 12);
-        selectedBtn = Ui.button(this, "", Ui.BTN_TONAL, v -> showSelection());
+        // Send is the main action: it gets the larger share of the row.
+        selectedBtn = Ui.oneLine(Ui.button(this, "", Ui.BTN_TONAL, v -> showSelection()));
         bottomBar.addView(selectedBtn, Ui.lp(0, Ui.WRAP, 1f));
         bottomBar.addView(new View(this), Ui.lp(Ui.dp(this, 12), 1));
-        sendBtn = Ui.button(this, "Send", Ui.BTN_FILLED, v -> sendSelection());
+        sendBtn = Ui.oneLine(Ui.button(this, L.s(R.string.send), Ui.BTN_FILLED, v -> sendSelection()));
         sendBtn.setCompoundDrawablePadding(Ui.dp(this, 8));
-        bottomBar.addView(sendBtn, Ui.lp(Ui.WRAP, Ui.WRAP));
+        bottomBar.addView(sendBtn, Ui.lp(0, Ui.WRAP, 1.6f));
         return bottomBar;
     }
 
     private void updateBottomBar() {
         int n = Hub.Selection.count();
         long size = Hub.Selection.knownSize();
-        selectedBtn.setText("Selected (" + n + ")" + (size > 0 ? " · " + Ui.size(size) : ""));
+        selectedBtn.setText(L.s(R.string.selected_n, n) + (size > 0 ? " · " + Ui.size(size) : ""));
         Ui.setEnabled(sendBtn, n > 0);
         Ui.setEnabled(selectedBtn, n > 0);
         bottomBar.setVisibility(tab == TAB_TEXT ? View.GONE : View.VISIBLE);
@@ -289,13 +292,24 @@ public final class SendActivity extends BaseActivity {
                 LinearLayout row = Ui.hbox(this);
                 Ui.pad(row, 24, 6, 12, 6);
                 int kind = kindOf(it);
-                row.addView(Ui.circleIcon(this, FileKinds.icon(kind), Palette.alpha(FileKinds.tint(kind), 40),
-                        FileKinds.tint(kind), 40, 22));
+                android.graphics.drawable.Drawable appIcon = it.type == Models.OutboxItem.TYPE_APP
+                        ? appIcon(it.packageName) : null;
+                if (appIcon != null) {
+                    ImageView iv = new ImageView(this);
+                    iv.setImageDrawable(appIcon);
+                    iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    row.addView(iv, Ui.lp(Ui.dp(this, 40), Ui.dp(this, 40)));
+                } else {
+                    row.addView(Ui.circleIcon(this, FileKinds.icon(kind), Palette.alpha(FileKinds.tint(kind), 40),
+                            FileKinds.tint(kind), 40, 22));
+                }
                 LinearLayout txt = Ui.vbox(this);
                 Ui.pad(txt, 16, 0, 8, 0);
                 txt.addView(Ui.oneLine(Ui.text(this, it.displayName(), 15, p.onSurface)));
-                String sub = it.type == Models.OutboxItem.TYPE_FOLDER ? "Folder"
-                        : it.type == Models.OutboxItem.TYPE_APP ? "App" + (it.size > 0 ? " · " + Ui.size(it.size) : "")
+                String sub = it.type == Models.OutboxItem.TYPE_FOLDER ? L.s(R.string.kind_folder)
+                        : it.type == Models.OutboxItem.TYPE_APP ? L.s(R.string.kind_app)
+                                + (it.size > 0 ? " · " + Ui.size(it.size) : "")
+                                + (it.obbSize > 0 ? " · " + L.s(R.string.with_obb) : "")
                         : it.size >= 0 ? Ui.size(it.size) : "";
                 if (!sub.isEmpty()) txt.addView(Ui.text(this, sub, 12, p.onSurfaceVariant));
                 row.addView(txt, Ui.lp(0, Ui.WRAP, 1f));
@@ -315,20 +329,30 @@ public final class SendActivity extends BaseActivity {
         int max = getResources().getDisplayMetrics().heightPixels / 2;
         box.addView(sv, Ui.lp(Ui.MATCH, Math.min(max, Ui.dp(this, 64) * Math.max(1, Hub.Selection.count()))));
         box.addView(Ui.buttonRow(this,
-                Ui.button(this, "Clear all", Ui.BTN_TEXT, v -> {
+                Ui.button(this, L.s(R.string.clear_all), Ui.BTN_TEXT, v -> {
                     Hub.Selection.clear();
                     selectionChanged();
                     d[0].dismiss();
                 }),
-                Ui.button(this, "Done", Ui.BTN_FILLED, v -> d[0].dismiss())));
-        d[0] = Ui.sheet(this, "Selected", box);
+                Ui.button(this, L.s(R.string.done), Ui.BTN_FILLED, v -> d[0].dismiss())));
+        d[0] = Ui.sheet(this, L.s(R.string.selected), box);
         d[0].show();
+    }
+
+    /** Icon of an installed app (from the loaded list when possible), or null. */
+    private android.graphics.drawable.Drawable appIcon(String pkg) {
+        for (Models.AppEntry e : apps) if (e.packageName.equals(pkg)) return e.icon;
+        try {
+            return getPackageManager().getApplicationIcon(pkg);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private void sendSelection() {
         final List<Models.OutboxItem> items = Hub.Selection.list();
         if (items.isEmpty()) {
-            Ui.toast(this, "Select something to send first");
+            Ui.toast(this, L.s(R.string.select_first));
             return;
         }
         deliver(items);
@@ -363,7 +387,7 @@ public final class SendActivity extends BaseActivity {
         Ui.pad(row, 12, 8, 12, 8);
         for (View c : chips) {
             LinearLayout.LayoutParams lp = Ui.lp(Ui.WRAP, Ui.dp(this, 34));
-            lp.rightMargin = Ui.dp(this, 8);
+            Ui.marginEnd(lp, Ui.dp(this, 8));
             row.addView(c, lp);
         }
         hs.addView(row);
@@ -411,6 +435,41 @@ public final class SendActivity extends BaseActivity {
         return f;
     }
 
+        /** Re-renders Media / Files when access changed while we were away (system dialog or Settings). */
+    private String accessState;
+
+    private String accessState() {
+        return mediaAllowed() + "/" + allFilesAccess();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        String now = accessState();
+        if (accessState != null && !now.equals(accessState) && (tab == TAB_MEDIA || tab == TAB_FILES)) showTab(tab);
+        accessState = now;
+    }
+
+    /** Android 11+: "All files access" lets the Files tab list every file (and app OBB folders). */
+    @android.annotation.TargetApi(30)
+    private boolean allFilesAccess() {
+        return Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
+    }
+
+    @android.annotation.TargetApi(30)
+    private void requestAllFiles() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            } catch (Exception e2) {
+                openAppSettings();
+            }
+        }
+    }
+
     private boolean hasPermission(String perm) {
         return Build.VERSION.SDK_INT < 23 || checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED;
     }
@@ -428,14 +487,18 @@ public final class SendActivity extends BaseActivity {
         return false;
     }
 
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_PERM_MEDIA || requestCode == REQ_PERM_FILES) showTab(tab);
+        /** Media tab: runtime permission (opens Settings when Android won't ask again). */
+    private void requestMedia() {
+        requestPerms(() -> {
+            accessState = accessState();
+            showTab(tab);
+        }, mediaPermissions());
     }
 
-    private void requestMedia(int req) {
-        if (Build.VERSION.SDK_INT >= 23) requestPermissions(mediaPermissions(), req);
+    /** Files tab: all-files access on Android 11+, the storage permission before. */
+    private void requestFiles() {
+        if (Build.VERSION.SDK_INT >= 30) requestAllFiles();
+        else requestMedia();
     }
 
     // ------------------------------------------------------------------ Apps
@@ -452,7 +515,7 @@ public final class SendActivity extends BaseActivity {
 
     private View buildApps() {
         LinearLayout col = Ui.vbox(this);
-        col.addView(chips(chip("System apps", showSystem, showSystem ? R.drawable.ic_check : 0, v -> {
+        col.addView(chips(chip(L.s(R.string.system_apps), showSystem, showSystem ? R.drawable.ic_check : 0, v -> {
             showSystem = !showSystem;
             apps.clear();
             appsLoaded = false;
@@ -468,13 +531,14 @@ public final class SendActivity extends BaseActivity {
         appsGrid.setOnItemClickListener((parent, view, position, id) -> {
             Models.AppEntry e = shownApps.get(position);
             Models.OutboxItem it = new Models.OutboxItem(Models.OutboxItem.TYPE_APP, null, e.packageName, e.label);
-            it.size = e.size;
+            it.size = e.size + e.obbSize;
+            it.obbSize = e.obbSize;
             it.mime = "application/vnd.android.package-archive";
             Hub.Selection.toggle(it);
             selectionChanged();
         });
         frame.addView(appsGrid);
-        appsEmpty = Ui.body(this, "Loading apps…");
+        appsEmpty = Ui.body(this, L.s(R.string.loading_apps));
         appsEmpty.setGravity(Gravity.CENTER);
         frame.addView(appsEmpty, new FrameLayout.LayoutParams(Ui.MATCH, Ui.dp(this, 120), Gravity.TOP));
         col.addView(frame, Ui.lp(Ui.MATCH, 0, 1f));
@@ -525,8 +589,8 @@ public final class SendActivity extends BaseActivity {
         appAdapter.notifyDataSetChanged();
         if (appsEmpty != null) {
             appsEmpty.setVisibility(shownApps.isEmpty() ? View.VISIBLE : View.GONE);
-            appsEmpty.setText(!appsLoaded ? "Loading apps…" : apps.isEmpty() ? "No apps to show"
-                    : "No apps match \"" + query + "\"");
+            appsEmpty.setText(!appsLoaded ? L.s(R.string.loading_apps) : apps.isEmpty() ? L.s(R.string.no_apps)
+                : L.s(R.string.no_match, query));
         }
     }
 
@@ -553,14 +617,27 @@ public final class SendActivity extends BaseActivity {
                         Ui.dp(SendActivity.this, 22), Gravity.TOP | Gravity.END));
             }
             cell.addView(iconBox, Ui.lp(px + Ui.dp(SendActivity.this, 12), px + Ui.dp(SendActivity.this, 6)));
-            TextView label = Ui.text(SendActivity.this, e.label, 12, p.onSurface);
+            TextView label = Ui.oneLine(Ui.text(SendActivity.this, e.label, 12, p.onSurface));
             label.setGravity(Gravity.CENTER);
-            label.setMaxLines(2);
-            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             Ui.pad(label, 0, 4, 0, 0);
             cell.addView(label, Ui.lp(Ui.MATCH, Ui.WRAP));
-            TextView size = Ui.text(SendActivity.this, Ui.size(e.size) + (e.split ? " · split" : ""), 10, p.onSurfaceVariant);
+            String info = Ui.size(e.size + e.obbSize) + (e.split ? " · " + L.s(R.string.split) : "");
+            TextView size = Ui.oneLine(Ui.text(SendActivity.this, info, 10, p.onSurfaceVariant));
             size.setGravity(Gravity.CENTER);
+            if (e.obbCount > 0) {
+                // Expansion files go along automatically: say so with a small "OBB" chip.
+                LinearLayout line = Ui.hbox(SendActivity.this);
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                line.addView(size, Ui.lp(Ui.WRAP, Ui.WRAP));
+                TextView obb = Ui.bold(SendActivity.this, L.s(R.string.obb), 9, p.onTertiaryContainer);
+                Ui.setBg(obb, Ui.rounded(SendActivity.this, p.tertiaryContainer, 6));
+                Ui.pad(obb, 4, 0, 4, 0);
+                LinearLayout.LayoutParams ol = Ui.lp(Ui.WRAP, Ui.WRAP);
+                Ui.marginStart(ol, Ui.dp(SendActivity.this, 4));
+                line.addView(obb, ol);
+                cell.addView(line, Ui.lp(Ui.WRAP, Ui.WRAP));
+                return cell;
+            }
             cell.addView(size, Ui.lp(Ui.MATCH, Ui.WRAP));
             return cell;
         }
@@ -594,7 +671,8 @@ public final class SendActivity extends BaseActivity {
 
     private View buildMedia() {
         LinearLayout col = Ui.vbox(this);
-        String[] names = {"All", "Photos", "Videos", "Audio"};
+        String[] names = {L.s(R.string.filter_all), L.s(R.string.filter_photos), L.s(R.string.filter_videos),
+                L.s(R.string.filter_audio)};
         View[] cs = new View[5];
         for (int i = 0; i < 4; i++) {
             final int idx = i;
@@ -603,16 +681,16 @@ public final class SendActivity extends BaseActivity {
                 showTab(TAB_MEDIA);
             });
         }
-        cs[4] = chip("System picker", false, R.drawable.ic_image, v -> pickContent(
+        cs[4] = chip(L.s(R.string.system_picker), false, R.drawable.ic_image, v -> pickContent(
                 mediaFilter == 3 ? "audio/*" : mediaFilter == 2 ? "video/*" : mediaFilter == 1 ? "image/*" : "*/*"));
         col.addView(chips(cs));
         mediaAdapter = null;
         if (!mediaAllowed()) {
             LinearLayout e = Ui.vbox(this);
             e.setGravity(Gravity.CENTER_HORIZONTAL);
-            e.addView(emptyState(R.drawable.ic_image, "See your photos and videos",
-                    "Allow access to pick media here, or use the system picker."));
-            e.addView(Ui.button(this, "Allow access", Ui.BTN_FILLED, v -> requestMedia(REQ_PERM_MEDIA)));
+            e.addView(emptyState(R.drawable.ic_image, L.s(R.string.see_media),
+                    L.s(R.string.see_media_text)));
+            e.addView(Ui.button(this, L.s(R.string.allow_access), Ui.BTN_FILLED, v -> requestMedia()));
             col.addView(Ui.scroll(this, e), Ui.lp(Ui.MATCH, 0, 1f));
             return col;
         }
@@ -811,22 +889,22 @@ public final class SendActivity extends BaseActivity {
     private View buildFiles() {
         LinearLayout col = Ui.vbox(this);
         List<View> cs = new ArrayList<>();
-        cs.add(chip("System picker", false, R.drawable.ic_file, v -> pickContent("*/*")));
-        if (Build.VERSION.SDK_INT >= 21) cs.add(chip("Pick a folder", false, R.drawable.ic_folder, v -> pickFolder()));
+        cs.add(chip(L.s(R.string.system_picker), false, R.drawable.ic_file, v -> pickContent("*/*")));
+        if (Build.VERSION.SDK_INT >= 21) cs.add(chip(L.s(R.string.pick_folder), false, R.drawable.ic_folder, v -> pickFolder()));
         col.addView(chips(cs.toArray(new View[0])));
         fileAdapter = null;
 
         storageRoot = Environment.getExternalStorageDirectory();
         if (cwd == null) cwd = storageRoot;
-        boolean readable = (Build.VERSION.SDK_INT < 23 || mediaAllowed()) && storageRoot != null && storageRoot.canRead();
+        boolean readable = (Build.VERSION.SDK_INT < 23 || mediaAllowed() || allFilesAccess())
+                && storageRoot != null && storageRoot.canRead();
         if (!readable) {
             LinearLayout e = Ui.vbox(this);
             e.setGravity(Gravity.CENTER_HORIZONTAL);
-            e.addView(emptyState(R.drawable.ic_folder_open, "Browse your files",
-                    "Allow storage access to browse folders here, or use the system picker"
-                            + (Build.VERSION.SDK_INT >= 21 ? " / \"Pick a folder\"." : ".")));
+            e.addView(emptyState(R.drawable.ic_folder_open, L.s(R.string.browse_files),
+                    L.s(Build.VERSION.SDK_INT >= 21 ? R.string.browse_files_text_folder : R.string.browse_files_text)));
             if (Build.VERSION.SDK_INT >= 23) {
-                e.addView(Ui.button(this, "Allow access", Ui.BTN_FILLED, v -> requestMedia(REQ_PERM_FILES)));
+                e.addView(Ui.button(this, L.s(R.string.allow_access), Ui.BTN_FILLED, v -> requestFiles()));
             }
             col.addView(Ui.scroll(this, e), Ui.lp(Ui.MATCH, 0, 1f));
             return col;
@@ -861,11 +939,15 @@ public final class SendActivity extends BaseActivity {
             }
         });
         col.addView(lv, Ui.lp(Ui.MATCH, 0, 1f));
-        if (Build.VERSION.SDK_INT >= 30) {
-            TextView note = Ui.text(this, "Android 11+ only lists media files here. Use the system picker for other files.",
-                    12, p.onSurfaceVariant);
-            Ui.pad(note, 20, 6, 20, 6);
-            col.addView(note);
+                if (!allFilesAccess()) {
+            // Android 11+ without "All files access": only media files are listed.
+            LinearLayout noteRow = Ui.hbox(this);
+            noteRow.setGravity(Gravity.CENTER_VERTICAL);
+            Ui.pad(noteRow, 20, 4, 8, 4);
+            TextView note = Ui.text(this, L.s(R.string.only_media_listed), 12, p.onSurfaceVariant);
+            noteRow.addView(note, Ui.lp(0, Ui.WRAP, 1f));
+            noteRow.addView(Ui.button(this, L.s(R.string.allow_all_files), Ui.BTN_TEXT, v -> requestFiles()));
+            col.addView(noteRow);
         }
         openDir(cwd);
         return col;
@@ -888,7 +970,7 @@ public final class SendActivity extends BaseActivity {
         if (crumb != null) {
             String rootPath = storageRoot.getAbsolutePath();
             String rel = dir.getAbsolutePath().startsWith(rootPath) ? dir.getAbsolutePath().substring(rootPath.length()) : dir.getAbsolutePath();
-            crumb.setText("Storage" + rel);
+            crumb.setText(L.s(R.string.storage) + rel);
         }
         filterFiles();
     }
@@ -920,7 +1002,7 @@ public final class SendActivity extends BaseActivity {
             LinearLayout txt = Ui.vbox(SendActivity.this);
             Ui.pad(txt, 16, 0, 8, 0);
             txt.addView(Ui.oneLine(Ui.text(SendActivity.this, f.getName(), 15, p.onSurface)));
-            String sub = (dir ? "Folder" : Ui.size(f.length())) + " · " + Ui.time(SendActivity.this, f.lastModified());
+            String sub = (dir ? L.s(R.string.kind_folder) : Ui.size(f.length())) + " · " + Ui.time(SendActivity.this, f.lastModified());
             txt.addView(Ui.oneLine(Ui.text(SendActivity.this, sub, 12, p.onSurfaceVariant)));
             row.addView(txt, Ui.lp(0, Ui.WRAP, 1f));
             // Separate tap target: select a whole folder without opening it.
@@ -959,11 +1041,11 @@ public final class SendActivity extends BaseActivity {
         LinearLayout col = Ui.vbox(this);
         Ui.pad(col, 16, 16, 16, 16);
         String name = targetName();
-        col.addView(Ui.body(this, name != null ? "Send a message to " + name + "."
-                : "Send a message or link. It arrives like a text message from the official LocalSend app."));
+        col.addView(Ui.body(this, name != null ? L.s(R.string.send_message_to, name)
+                : L.s(R.string.send_message_text)));
         col.addView(Ui.space(this, 12));
         String old = textField != null ? textField.getText().toString() : "";
-        textField = Ui.field(this, "Type a message…");
+        textField = Ui.field(this, L.s(R.string.type_message));
         textField.setSingleLine(false);
         textField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -973,7 +1055,7 @@ public final class SendActivity extends BaseActivity {
         col.addView(textField, Ui.lp(Ui.MATCH, Ui.WRAP));
         LinearLayout row = Ui.hbox(this);
         Ui.pad(row, 0, 12, 0, 0);
-        row.addView(Ui.button(this, "Paste", Ui.BTN_TONAL, v -> {
+        row.addView(Ui.button(this, L.s(R.string.paste), Ui.BTN_TONAL, v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
                 CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
@@ -982,10 +1064,10 @@ public final class SendActivity extends BaseActivity {
             }
         }));
         row.addView(Ui.flex(this));
-        TextView send = Ui.button(this, "Send text", Ui.BTN_FILLED, v -> {
+        TextView send = Ui.button(this, L.s(R.string.send_text), Ui.BTN_FILLED, v -> {
             String t = textField.getText().toString();
             if (t.trim().isEmpty()) {
-                Ui.toast(this, "Type something first");
+                Ui.toast(this, L.s(R.string.type_first));
                 return;
             }
             List<Models.OutboxItem> items = new ArrayList<>();
@@ -1021,7 +1103,7 @@ public final class SendActivity extends BaseActivity {
         try {
             startActivityForResult(intent, REQ_PICK_FILES);
         } catch (Exception e) {
-            Ui.message(this, "No file picker", Engine.describeError(e));
+            Ui.message(this, L.s(R.string.no_file_picker), Engine.describeError(e));
         }
     }
 
@@ -1033,7 +1115,7 @@ public final class SendActivity extends BaseActivity {
             } catch (Exception ignored) { }
         }
         if (tab != TAB_FILES) showTab(TAB_FILES);
-        Ui.toast(this, "Tap the circle next to a folder to select it");
+        Ui.toast(this, L.s(R.string.tap_circle_folder));
     }
 
     @Override
@@ -1058,7 +1140,7 @@ public final class SendActivity extends BaseActivity {
                     added++;
                 }
             }
-            if (added > 0) Ui.toast(this, "Added " + added + (added == 1 ? " file" : " files"));
+            if (added > 0) Ui.toast(this, L.n(R.plurals.added_files, added));
             selectionChanged();
         } else if (requestCode == REQ_PICK_FOLDER && data.getData() != null && Build.VERSION.SDK_INT >= 21) {
             Uri tree = data.getData();
@@ -1067,7 +1149,7 @@ public final class SendActivity extends BaseActivity {
             } catch (Exception ignored) { }
             String name = SafStorage.treeName(this, tree.toString());
             Hub.Selection.add(Models.OutboxItem.forFolderTree(tree.toString(), name));
-            Ui.toast(this, "Added folder " + name);
+            Ui.toast(this, L.s(R.string.added_folder, name));
             selectionChanged();
         }
     }
@@ -1117,8 +1199,8 @@ public final class SendActivity extends BaseActivity {
             err = Engine.describeError(e);
         }
         if (err != null) {
-            Ui.message(a, "Cannot read file", "Cannot read \"" + (name != null ? name : String.valueOf(uri))
-                    + "\":\n" + err + "\n\nURI: " + uri);
+            Ui.message(a, L.s(R.string.cannot_read_file), L.s(R.string.cannot_read_name,
+                name != null ? name : String.valueOf(uri)) + "\n" + err + "\n\nURI: " + uri);
             return null;
         }
         String mime = null;

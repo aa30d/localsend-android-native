@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Common -->
+    <string name="ok">تأیید</string>
+    <string name="cancel">لغو</string>
+    <string name="close">بستن</string>
+    <string name="copy">کپی</string>
+    <string name="copied">در کلیپ‌بورد کپی شد</string>
+    <string name="done">تمام</string>
+    <string name="delete">حذف</string>
+    <string name="open">باز کردن</string>
+    <string name="send">ارسال</string>
+    <string name="receive">دریافت</string>
+    <string name="accept">پذیرفتن</string>
+    <string name="decline">رد کردن</string>
+    <string name="retry">تلاش دوباره</string>
+    <string name="settings">تنظیمات</string>
+    <string name="allow_access">اجازه دسترسی</string>
+    <string name="open_settings">باز کردن تنظیمات</string>
+
+    <!-- Device picker, incoming requests -->
+    <string name="perm_in_settings">لطفاً در تنظیمات ← مجوزها اجازه دهید</string>
+    <plurals name="wants_to_send">
+        <item quantity="one">می‌خواهد %d فایل برایتان بفرستد</item>
+        <item quantity="other">می‌خواهد %d فایل برایتان بفرستد</item>
+    </plurals>
+    <plurals name="n_more">
+        <item quantity="one">+ %d مورد دیگر</item>
+        <item quantity="other">+ %d مورد دیگر</item>
+    </plurals>
+    <string name="incoming_transfer">انتقال ورودی</string>
+    <string name="looking_for_devices">در جستجوی دستگاه‌ها… LocalSend را روی دستگاه دیگر باز کنید و هر دو را به یک شبکه وصل کنید.</string>
+    <string name="recent">اخیر</string>
+    <string name="scan_qr">اسکن کد QR</string>
+    <string name="enter_address">وارد کردن آدرس</string>
+    <string name="scan_again">جستجوی دوباره</string>
+    <string name="scanning_network">در حال جستجوی شبکه…</string>
+    <string name="send_to">ارسال به</string>
+    <string name="maybe_offline">آفلاین؟</string>
+    <string name="address_hint">192.168.1.20 یا 192.168.1.20:53317</string>
+    <string name="not_an_address">این یک آدرس IP نیست</string>
+    <string name="qr_not_localsend">این کد QR آدرسی ندارد</string>
+    <string name="not_running_yet">LocalSend هنوز در حال راه‌اندازی است</string>
+    <string name="connecting_to">در حال اتصال به %s…</string>
+    <string name="cannot_reach">دسترسی به %s ممکن نیست</string>
+    <string name="no_answer">پاسخی دریافت نشد</string>
+
+    <!-- QR scanner -->
+    <string name="flashlight">چراغ قوه</string>
+    <string name="scan_hint">دوربین را به سمت کد QR در صفحه «دریافت» دستگاه دیگر بگیرید</string>
+    <string name="enter_address_instead">وارد کردن دستی آدرس</string>
+    <string name="no_camera">این دستگاه دوربین ندارد</string>
+    <string name="camera_denied">برای اسکن کد QR به دسترسی دوربین نیاز است</string>
+    <string name="camera_error">دوربین باز نمی‌شود</string>
+
+    <!-- Main screen, history, settings -->
+    <string name="could_not_start">LocalSend اجرا نشد</string>
+    <string name="hi_name">سلام، %s</string>
+    <string name="home_tagline">اشتراک فایل با دستگاه‌های اطراف</string>
+    <string name="send_sub">فایل، برنامه، پوشه، متن</string>
+    <string name="receive_sub">نمایش آدرس و کد QR</string>
+    <string name="quick_actions">دسترسی سریع</string>
+    <string name="my_qr">کد QR من</string>
+    <string name="my_qr_sub">نمایش آدرس من</string>
+    <string name="send_text">ارسال متن</string>
+    <string name="send_text_sub">پیام یا لینک</string>
+    <string name="send_folder">ارسال پوشه</string>
+    <string name="send_folder_sub">پوشهٔ کامل</string>
+    <string name="received">دریافتی‌ها</string>
+    <string name="grouped_by_type">دسته‌بندی بر اساس نوع</string>
+    <string name="send_to_address">ارسال به آدرس</string>
+    <string name="connect_by_ip">اتصال با IP</string>
+    <string name="nearby_devices">دستگاه‌های اطراف</string>
+    <string name="ready">آماده</string>
+    <string name="error">خطا</string>
+    <string name="starting">در حال راه‌اندازی…</string>
+    <string name="visible_as">قابل مشاهده با نام %1$s · %2$s</string>
+    <string name="works_offline">بدون نیاز به اینترنت · رمزنگاری‌شده (HTTPS)</string>
+    <string name="no_devices_yet">هنوز دستگاهی پیدا نشده. LocalSend را روی دستگاه دیگر باز کنید و هر دو را به یک وای‌فای یا هات‌اسپات وصل کنید.</string>
+    <string name="starting_localsend">در حال راه‌اندازی LocalSend…</string>
+    <string name="nav_home">خانه</string>
+    <string name="nav_history">تاریخچه</string>
+    <string name="received_files">فایل‌های دریافتی</string>
+    <plurals name="n_files">
+        <item quantity="one">%d فایل</item>
+        <item quantity="other">%d فایل</item>
+    </plurals>
+    <string name="no_conversations">هنوز گفتگویی نیست</string>
+    <string name="no_conversations_text">فایل‌ها و پیام‌هایی که می‌فرستید یا دریافت می‌کنید اینجا نمایش داده می‌شوند؛ برای هر دستگاه یک گفتگو.</string>
+    <string name="start_transfer">شروع انتقال جدید</string>
+    <string name="delete_conversation">گفتگو حذف شود؟</string>
+    <string name="delete_conversation_text">تاریخچهٔ گفتگو با %s حذف می‌شود. فایل‌های دریافتی در پوشهٔ ذخیره باقی می‌مانند.</string>
+    <string name="you_prefix">شما:</string>
+    <string name="st_failed">ناموفق</string>
+    <string name="st_declined">رد شد</string>
+    <string name="st_cancelled">لغو شد</string>
+    <string name="st_active">در حال انتقال…</string>
+    <string name="st_waiting">در انتظار…</string>
+    <string name="save_folder">پوشهٔ ذخیره</string>
+    <string name="group_by_type">دسته‌بندی فایل‌ها بر اساس نوع</string>
+    <string name="group_by_type_sub">زیرپوشه‌های تصاویر، ویدیوها، صدا، اسناد، برنامه‌ها…</string>
+    <string name="auto_accept">پذیرش خودکار</string>
+    <string name="auto_accept_sub">در غیر این صورت برای هر انتقال ورودی از شما پرسیده می‌شود</string>
+    <string name="allow_installs">اجازهٔ نصب برنامه</string>
+    <string name="allowed">مجاز است</string>
+    <string name="allow_installs_sub">برای نصب APKهای دریافتی لازم است</string>
+    <string name="appearance">ظاهر</string>
+    <string name="language">زبان</string>
+    <string name="system_default">پیش‌فرض سیستم</string>
+    <string name="theme">پوسته</string>
+    <string name="theme_light">روشن</string>
+    <string name="theme_dark">تیره</string>
+    <string name="dynamic_colors">رنگ‌های پویا</string>
+    <string name="dynamic_colors_sub">استفاده از رنگ‌های والپیپر (Material You) به جای سبز LocalSend</string>
+    <string name="needs_android_12">به اندروید ۱۲ یا جدیدتر نیاز دارد</string>
+    <string name="network">شبکه</string>
+    <string name="status">وضعیت</string>
+    <string name="status_details">در حال شنود روی %1$s\nپروتکل: %2$s\nاثر انگشت: %3$s\nپوشهٔ ذخیره: %4$s</string>
+    <string name="encryption">رمزنگاری</string>
+    <string name="encryption_sub">HTTPS با گواهی این دستگاه</string>
+    <string name="restart_server">راه‌اندازی مجدد سرور</string>
+    <string name="restart_server_sub">پس از تغییر شبکه استفاده کنید</string>
+    <string name="restarting">در حال راه‌اندازی مجدد…</string>
+    <string name="about">درباره</string>
+    <string name="compatible_with">سازگار با LocalSend (پروتکل نسخهٔ %s)</string>
+    <string name="localsend_protocol">پروتکل LocalSend</string>
+    <string name="about_footer">ساخته‌شده برای اندروید ۴.۰ به بالا · بدون ردیابی، بدون نیاز به اینترنت</string>
+    <string name="running_on">در حال اجرا روی %s</string>
+    <string name="error_tap">خطا — برای جزئیات ضربه بزنید</string>
+    <string name="fingerprint_tap">HTTPS · اثر انگشت %s (برای کپی ضربه بزنید)</string>
+    <string name="device_name">نام دستگاه</string>
+    <string name="device_name_hint">نامی که به دستگاه‌های دیگر نشان داده می‌شود</string>
+    <string name="random">تصادفی</string>
+    <string name="save_default">Download/LocalSend (پیش‌فرض)</string>
+    <string name="choose_folder">انتخاب پوشه…</string>
+    <string name="enter_folder_path">وارد کردن مسیر پوشه…</string>
+    <string name="save_to">ذخیرهٔ فایل‌های دریافتی در</string>
+    <string name="folder_path">مسیر پوشه</string>
+    <string name="cannot_use_folder">نمی‌توان از این پوشه استفاده کرد</string>
+    <string name="not_writable">امکان نوشتن در «%s» وجود ندارد.</string>
+    <string name="try_choose_folder">به جای آن «انتخاب پوشه…» را امتحان کنید.</string>
+    <string name="no_folder_picker">انتخابگر پوشه وجود ندارد</string>
+    <string name="no_folder_picker_text">این دستگاه انتخابگر پوشه ندارد. به جای آن یک مسیر وارد کنید.</string>
+    <string name="storage_denied">مجوز حافظه داده نشد: فایل‌ها در پوشهٔ برنامه ذخیره می‌شوند</string>
+
+    <!-- Send page -->
+    <string name="browse_files">مرور فایل‌ها</string>
+    <string name="browse_files_text">برای مرور پوشه‌ها اجازهٔ دسترسی به حافظه را بدهید، یا از انتخابگر سیستم استفاده کنید.</string>
+    <string name="browse_files_text_folder">برای مرور پوشه‌ها اجازهٔ دسترسی به حافظه را بدهید، یا از انتخابگر سیستم / «انتخاب پوشه» استفاده کنید.</string>
+    <string name="only_media_listed">بدون «دسترسی به همهٔ فایل‌ها» فقط فایل‌های رسانه‌ای نمایش داده می‌شوند.</string>
+    <string name="allow_all_files">اجازه دادن</string>
+    <string name="send_to_name">ارسال به %s</string>
+    <string name="select_files">انتخاب فایل‌ها</string>
+    <string name="search_apps">جستجوی برنامه‌ها</string>
+    <string name="search_media">جستجوی رسانه‌ها</string>
+    <string name="search_folder">جستجو در این پوشه</string>
+    <string name="tab_apps">برنامه‌ها</string>
+    <string name="tab_media">رسانه</string>
+    <string name="tab_files">فایل‌ها</string>
+    <string name="tab_text">متن</string>
+    <string name="clear_all">پاک کردن همه</string>
+    <string name="selected">انتخاب‌شده‌ها</string>
+    <string name="selected_n">انتخاب‌شده (%d)</string>
+    <string name="select_first">ابتدا چیزی برای ارسال انتخاب کنید</string>
+    <string name="kind_app">برنامه</string>
+    <string name="kind_folder">پوشه</string>
+    <string name="kind_text">متن</string>
+    <string name="with_obb">همراه OBB</string>
+    <string name="obb">OBB</string>
+    <string name="split">چندتکه</string>
+    <string name="system_apps">برنامه‌های سیستمی</string>
+    <string name="loading_apps">در حال بارگذاری برنامه‌ها…</string>
+    <string name="no_apps">برنامه‌ای برای نمایش نیست</string>
+    <string name="no_match">موردی با «%s» پیدا نشد</string>
+    <string name="filter_all">همه</string>
+    <string name="filter_photos">عکس‌ها</string>
+    <string name="filter_videos">ویدیوها</string>
+    <string name="filter_audio">صدا</string>
+    <string name="system_picker">انتخابگر سیستم</string>
+    <string name="see_media">عکس‌ها و ویدیوهایتان را ببینید</string>
+    <string name="see_media_text">برای انتخاب رسانه در اینجا اجازهٔ دسترسی بدهید، یا از انتخابگر سیستم استفاده کنید.</string>
+    <string name="pick_folder">انتخاب پوشه</string>
+    <string name="storage">حافظه</string>
+    <string name="send_message_to">ارسال پیام به %s.</string>
+    <string name="send_message_text">یک پیام یا لینک بفرستید. مانند پیام متنی برنامهٔ رسمی LocalSend دریافت می‌شود.</string>
+    <string name="type_message">پیامی بنویسید…</string>
+    <string name="paste">چسباندن</string>
+    <string name="type_first">ابتدا چیزی بنویسید</string>
+    <string name="no_file_picker">انتخابگر فایل وجود ندارد</string>
+    <string name="tap_circle_folder">برای انتخاب پوشه روی دایرهٔ کنار آن ضربه بزنید</string>
+    <plurals name="added_files">
+        <item quantity="one">%d فایل اضافه شد</item>
+        <item quantity="other">%d فایل اضافه شد</item>
+    </plurals>
+    <string name="added_folder">پوشهٔ %s اضافه شد</string>
+    <string name="cannot_read_file">فایل خوانده نشد</string>
+    <string name="cannot_read_name">خواندن «%s» ممکن نیست:</string>
+
+    <!-- Chat -->
+    <string name="say_hello">سلام کنید</string>
+    <string name="say_hello_text">فایل، برنامه، پوشه یا پیامی برای %s بفرستید.</string>
+    <string name="message">پیام</string>
+    <string name="online">آنلاین</string>
+    <string name="offline">آفلاین</string>
+    <string name="not_reachable">%s در دسترس نیست</string>
+    <string name="receiving">در حال دریافت…</string>
+    <string name="sending">در حال ارسال…</string>
+    <string name="waiting_accept">در انتظار پذیرش %s…</string>
+    <string name="install_app">نصب برنامه</string>
+    <string name="install_app_n">نصب برنامه (%d فایل APK)</string>
+    <string name="failed">ناموفق</string>
+    <string name="details">جزئیات</string>
+    <string name="declined">رد شد</string>
+    <string name="cancelled">لغو شد</string>
+    <string name="transfer_problem">مشکل در انتقال</string>
+
+    <!-- Receive page -->
+    <string name="auto_accept_off">خاموش: پیش از هر انتقال از شما پرسیده می‌شود</string>
+    <string name="net_wifi">وای‌فای</string>
+    <string name="net_hotspot">هات‌اسپات</string>
+    <string name="net_ethernet">اترنت</string>
+    <string name="net_usb">اشتراک‌گذاری USB</string>
+    <string name="you_are_offline">آفلاین هستید</string>
+    <string name="you_are_offline_text">هر دو دستگاه را به یک وای‌فای وصل کنید، یا هات‌اسپات را اینجا روشن کنید و دستگاه دیگر را به آن وصل کنید. نیازی به اینترنت نیست.</string>
+    <string name="connect_wifi">اتصال به وای‌فای</string>
+    <string name="turn_on_hotspot">روشن کردن هات‌اسپات</string>
+    <string name="page_updates">این صفحه با در دسترس قرار گرفتن شبکه خودکار به‌روز می‌شود.</string>
+    <string name="scan_this_code">این کد را اسکن کنید، یا این آدرس را در دستگاه فرستنده وارد کنید («ارسال به آدرس»)</string>
+    <string name="also_reachable">همچنین در دسترس از</string>
+    <string name="receiving_from">در حال دریافت از %s</string>
+    <string name="from_name">از %s</string>
+    <string name="waiting_sender">در انتظار فرستنده…</string>
+    <string name="could_not_start_settings">اجرا نشد — تنظیمات را ببینید</string>
+
+    <!-- Received files -->
+    <string name="nothing_received">هنوز چیزی دریافت نشده</string>
+    <string name="nothing_received_text">فایل‌هایی که دستگاه‌های دیگر برایتان می‌فرستند اینجا، دسته‌بندی‌شده بر اساس نوع، نمایش داده می‌شوند.</string>
+    <string name="saving_to">ذخیره در %s</string>
+    <string name="install">نصب</string>
+    <string name="show_in_chat">نمایش در گفتگو</string>
+    <string name="delete_file">فایل حذف شود؟</string>
+    <string name="delete_file_text">%s از این دستگاه حذف می‌شود.</string>
+
+    <!-- Hub -->
+    <string name="received_x_of_y">%1$d از %2$d فایل دریافت شد</string>
+    <string name="not_running_try_again">LocalSend هنوز اجرا نشده است. کمی بعد دوباره امتحان کنید.</string>
+    <string name="sent_x_of_y">%1$d از %2$d فایل ارسال شد</string>
+    <string name="file_gone">فایل دیگر وجود ندارد</string>
+    <string name="no_app_to_open">برنامه‌ای برای باز کردن این فایل نیست</string>
+    <string name="no_apks">فایل APK در این انتقال نیست</string>
+    <string name="allow_installs_then">اجازهٔ نصب برنامه از LocalSend را بدهید، سپس دوباره روی نصب ضربه بزنید</string>
+    <string name="installing">در حال نصب…</string>
+    <string name="app_installed">برنامه نصب شد</string>
+    <string name="install_failed">نصب ناموفق بود</string>
+    <string name="unknown_error">خطای ناشناخته</string>
+
+    <!-- OBB -->
+    <string name="copying_obb">در حال کپی فایل‌های OBB…</string>
+    <string name="obb_copy_failed">فایل‌های OBB منتقل نشدند</string>
+
+    <!-- Transfer errors -->
+    <string name="err_no_identity">دستگاه پاسخ داد اما خودش را معرفی نکرد.</string>
+    <string name="err_nothing_to_send">چیزی برای ارسال نیست.</string>
+    <string name="err_pin">گیرنده PIN می‌خواهد (هنوز پشتیبانی نمی‌شود).</string>
+    <string name="err_declined">گیرنده انتقال را رد کرد.</string>
+    <string name="err_busy">گیرنده مشغول انتقال دیگری است.</string>
+    <string name="err_too_many">گیرنده: درخواست‌ها بیش از حد است، بعداً دوباره امتحان کنید.</string>
+    <string name="err_prepare">آماده‌سازی انتقال ناموفق بود (HTTP %s)</string>
+    <string name="err_aborted">گیرنده انتقال را متوقف کرد (HTTP %s).</string>
+    <string name="err_upload">ارسال %1$s ناموفق بود (HTTP %2$s).</string>
+
+
+    <!-- File kinds -->
+    <string-array name="kind_labels">
+        <item>تصاویر</item>
+        <item>ویدیوها</item>
+        <item>صدا</item>
+        <item>اسناد</item>
+        <item>برنامه‌ها</item>
+        <item>فایل‌های فشرده</item>
+        <item>سایر</item>
+        <item>پوشه‌ها</item>
+    </string-array>
+
+    <string name="internal_storage">حافظهٔ داخلی</string>
+
+    <!-- Installer -->
+    <string name="needs_android_5">به اندروید ۵ یا جدیدتر نیاز دارد.</string>
+    <string name="install_perm_missing">مجوز نصب داده نشده است.</string>
+    <string name="split_needs_5">APKهای چندتکه به اندروید ۵ یا جدیدتر نیاز دارند.</string>
+    <string name="install_started">نصب آغاز شد.</string>
+    <string name="cannot_show_install">نمایش پنجرهٔ نصب ممکن نیست</string>
+    <string name="permission_denied">مجوز داده نشد</string>
+
+    <!-- Notification -->
+    <string name="service_description">سرویس انتقال پس‌زمینهٔ LocalSend</string>
+    <string name="listening_on_port">در حال شنود روی درگاه %s</string>
+    <string name="not_running">در حال اجرا نیست</string>
+
+    <!-- Home -->
+    <string name="scan_qr_sub">اتصال با کد</string>
+</resources>
