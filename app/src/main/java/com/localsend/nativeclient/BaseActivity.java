@@ -1,5 +1,6 @@
 package com.localsend.nativeclient;
 
+import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
