@@ -12,10 +12,13 @@ import java.security.KeyManagementException;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.Principal;
+import java.security.PrivateKey;
 import java.security.SecureRandom;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 
+import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
@@ -23,6 +26,7 @@ import javax.net.ssl.SSLServerSocketFactory;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509KeyManager;
 import javax.net.ssl.X509TrustManager;
 
 /**
@@ -31,7 +35,11 @@ import javax.net.ssl.X509TrustManager;
  * <p>Two factory flavours are provided:
  * <ul>
  *   <li>a server factory backed by our keystore (used by the receive HTTPS server), and</li>
- *   <li>a client factory that trusts every certificate (LocalSend peers are all self-signed).</li>
+ *   <li>a client factory that trusts every certificate (LocalSend peers are all self-signed)
+ *       and presents our own certificate as a <b>client certificate</b>: current official
+ *       LocalSend receivers use mutual TLS and abort with {@code certificate_required}
+ *       otherwise. They check that the fingerprint we claim is the SHA-256 of that certificate,
+ *       which is exactly how {@link #getFingerprint()} is computed.</li>
  * </ul>
  *
  * <p>All supported TLS protocol versions are enabled so an old Android (4.0+) can still
@@ -56,13 +64,7 @@ public final class TlsManager {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         fingerprint = toHex(md.digest(der));
 
-        // Server context (our own cert).
-        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        kmf.init(keyStore, password.toCharArray());
-        serverCtx = SSLContext.getInstance("TLS");
-        serverCtx.init(kmf.getKeyManagers(), null, null);
-
-        // Client context (trust everyone).
+        // Peers are self-signed: trust everyone (identity is the fingerprint, not a CA).
         TrustManager[] trustAll = new TrustManager[]{
                 new X509TrustManager() {
                     @Override
@@ -77,8 +79,16 @@ public final class TlsManager {
                     }
                 }
         };
+        // Server context (our own cert). Senders' certificates are self-signed too: the server
+        // asks for one (optional) and must accept it, or the handshake would be aborted.
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(keyStore, password.toCharArray());
+        serverCtx = SSLContext.getInstance("TLS");
+        serverCtx.init(kmf.getKeyManagers(), trustAll, new SecureRandom());
+
         SSLContext clientCtx = SSLContext.getInstance("TLS");
-        clientCtx.init(null, trustAll, new SecureRandom());
+        clientCtx.init(new KeyManager[]{new IdentityKeyManager(id.privateKey, id.certificate)},
+                trustAll, new SecureRandom());
         clientFactory = new CompatSSLSocketFactory(clientCtx.getSocketFactory());
     }
 
@@ -94,13 +104,62 @@ public final class TlsManager {
         return fingerprint;
     }
 
+    /**
+     * Android 4.x system TLS has no AES-GCM / ChaCha20, which current LocalSend versions
+     * require, so encrypted transfers with them fail there.
+     */
+    public static boolean oldTls() {
+        return android.os.Build.VERSION.SDK_INT < 21;
+    }
+
     /** Extra advice appended to TLS errors shown to the user. */
     public static String tlsHint() {
-        String stack = Engine.USE_LEGACY_TLS
-                ? "bundled BouncyCastle TLS (Android " + android.os.Build.VERSION.RELEASE + ")"
-                : "system TLS (Android " + android.os.Build.VERSION.RELEASE + ")";
-        return "TLS stack: " + stack + ". If this keeps failing, try turning off "
-                + "\"Encryption\" in the other device's LocalSend settings.";
+        return L.s(oldTls() ? R.string.tls_hint_old : R.string.tls_hint, android.os.Build.VERSION.RELEASE);
+    }
+
+    /**
+     * Always offers our identity, whatever CA names the server hints (LocalSend servers name
+     * their own self-signed certificate, so the default key manager would offer nothing).
+     */
+    static final class IdentityKeyManager implements X509KeyManager {
+        static final String ALIAS = "localsend";
+        private final PrivateKey key;
+        private final X509Certificate[] chain;
+
+        IdentityKeyManager(PrivateKey key, X509Certificate cert) {
+            this.key = key;
+            this.chain = new X509Certificate[]{cert};
+        }
+
+        @Override
+        public String[] getClientAliases(String keyType, Principal[] issuers) {
+            return new String[]{ALIAS};
+        }
+
+        @Override
+        public String chooseClientAlias(String[] keyType, Principal[] issuers, Socket socket) {
+            return ALIAS;
+        }
+
+        @Override
+        public String[] getServerAliases(String keyType, Principal[] issuers) {
+            return new String[]{ALIAS};
+        }
+
+        @Override
+        public String chooseServerAlias(String keyType, Principal[] issuers, Socket socket) {
+            return ALIAS;
+        }
+
+        @Override
+        public X509Certificate[] getCertificateChain(String alias) {
+            return ALIAS.equals(alias) ? chain.clone() : null;
+        }
+
+        @Override
+        public PrivateKey getPrivateKey(String alias) {
+            return ALIAS.equals(alias) ? key : null;
+        }
     }
 
     /** Enable every TLS version the runtime supports on a freshly created socket. */

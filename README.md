@@ -4,13 +4,13 @@ A lightweight **native Android client for the [LocalSend](https://localsend.org)
 ported from the [`localsend-cli`](https://github.com/Chordlini/localsend-cli) Python implementation.
 
 * **Runs on very old Android** — `minSdk 14` (Android 4.0), API compatibility enforced in CI via lint.
-* **Minimal dependencies** — no AndroidX, no support library, no HTTP/server libs. Only
-  BouncyCastle's pure-Java TLS stack (used on Android 4.x, see below) and ZXing core (QR decoding),
-  both shrunk by R8.
-* **Works with encryption on, even on Android 4.x** — Android < 5 has no AES-GCM and keeps
-  TLS 1.2 off, so official LocalSend apps reject its handshakes. Below API 21 the app uses the
-  bundled BouncyCastle TLS 1.2/1.3 stack (ECDHE + AES-GCM / ChaCha20) for both sending and
-  receiving; Android 5+ uses the system TLS.
+* **Minimal dependencies** — no AndroidX, no support library, no HTTP/server libs. The only
+  library is ZXing core (QR decoding), shrunk by R8. TLS is the system's own.
+* **Encryption on or off** — like the official app: HTTPS with a per-install self-signed
+  certificate (also presented as a client certificate, which current LocalSend receivers
+  require), or plain HTTP when *Encryption* is turned off in Settings.
+  **Android 4.x:** its system TLS lacks the AES-GCM / ChaCha20 ciphers current LocalSend
+  versions require, so turn *Encryption* off on both devices (the app shows a warning there).
 * **Progress & speed** for sending and receiving (bytes, MB/s, time left); every error can be
   tapped to view or long-pressed to copy.
 * **Send & receive** any files over the local network via UDP multicast discovery + HTTPS.
@@ -91,9 +91,7 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 app/src/main/java/com/localsend/nativeclient/
   Engine.java        # discovery, HTTPS server, send/receive client
-  TlsManager.java    # per-install TLS identity + trust-all system TLS client
-  LegacyTls.java     # BouncyCastle TLS server/client for Android < 5
-  SimpleHttpClient.java # tiny HTTP/1.1 client over LegacyTls
+  TlsManager.java    # per-install TLS identity, client certificate, trust-all system TLS
   RateMeter.java     # transfer progress / speed
   ApkUtils.java      # list/share installed apps, install split APKs
   LocalSendApp.java  # application + engine owner

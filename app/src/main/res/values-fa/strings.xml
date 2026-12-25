@@ -128,7 +128,7 @@
     <string name="about_footer">ساخته‌شده برای اندروید ۴.۰ به بالا · بدون ردیابی، بدون نیاز به اینترنت</string>
     <string name="running_on">در حال اجرا روی %s</string>
     <string name="error_tap">خطا — برای جزئیات ضربه بزنید</string>
-    <string name="fingerprint_tap">HTTPS · اثر انگشت %s (برای کپی ضربه بزنید)</string>
+    <string name="fingerprint_tap">%s (برای کپی ضربه بزنید)</string>
     <string name="device_name">نام دستگاه</string>
     <string name="device_name_hint">نامی که به دستگاه‌های دیگر نشان داده می‌شود</string>
     <string name="random">تصادفی</string>
@@ -300,4 +300,13 @@
 
     <!-- Home -->
     <string name="scan_qr_sub">اتصال با کد</string>
+
+    <!-- Encryption -->
+    <string name="encryption_off_sub">خاموش: HTTP ساده، بدون رمزنگاری</string>
+    <string name="fingerprint">اثر انگشت</string>
+    <string name="old_tls_warning">اندروید ۴ نمی‌تواند انتقال‌ها را با نسخه‌های فعلی LocalSend رمزنگاری کند. رمزنگاری را اینجا و در دستگاه دیگر خاموش کنید.</string>
+    <string name="turn_off_encryption">خاموش کردن رمزنگاری</string>
+    <string name="tls_hint">اندروید %s. اگر خطا ادامه داشت، رمزنگاری را در هر دو دستگاه خاموش کنید.</string>
+    <string name="tls_hint_old">اندروید %s نمی‌تواند انتقال‌ها را با نسخه‌های فعلی LocalSend رمزنگاری کند: رمزنگاری را در تنظیمات هر دو دستگاه خاموش کنید.</string>
+    <string name="works_offline_http">بدون نیاز به اینترنت · بدون رمزنگاری (HTTP)</string>
 </resources>

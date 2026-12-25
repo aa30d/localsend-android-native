@@ -23,6 +23,7 @@ public final class LocalSendApp extends Application {
     private static File saveDir;
     private static Engine engine;
     private static boolean autoAccept = true;
+    private static boolean encryption = true;
     private static int themeMode;
     private static boolean dynamicColor = true;
     private static boolean groupByType = true;
@@ -43,6 +44,7 @@ public final class LocalSendApp extends Application {
             sp.edit().putString("alias", alias).apply();
         }
         autoAccept = sp.getBoolean("autoAccept", true);
+        encryption = sp.getBoolean("encryption", true);
         themeMode = sp.getInt("themeMode", Palette.MODE_SYSTEM);
         dynamicColor = sp.getBoolean("dynamicColor", true);
         groupByType = sp.getBoolean("groupByType", true);
@@ -84,6 +86,20 @@ public final class LocalSendApp extends Application {
         autoAccept = v;
         app.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("autoAccept", v).apply();
         if (engine != null) engine.setAutoAccept(v);
+    }
+
+    /** HTTPS (default) or plain HTTP, like the official app's "Encryption" setting. */
+    public static boolean getEncryption() {
+        return encryption;
+    }
+
+    /** Changes the setting and restarts the server so other devices see the new protocol. */
+    public static void setEncryption(boolean v) {
+        if (encryption == v) return;
+        encryption = v;
+        prefs().edit().putBoolean("encryption", v).apply();
+        stopEngine();
+        ensureEngine();
     }
 
     private static SharedPreferences prefs() {

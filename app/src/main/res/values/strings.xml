@@ -129,7 +129,7 @@
     <string name="about_footer">Made for Android 4.0+ · no tracking, no internet needed</string>
     <string name="running_on">Running on %s</string>
     <string name="error_tap">Error — tap for details</string>
-    <string name="fingerprint_tap">HTTPS · fingerprint %s (tap to copy)</string>
+    <string name="fingerprint_tap">%s (tap to copy)</string>
     <string name="device_name">Device name</string>
     <string name="device_name_hint">Name shown to other devices</string>
     <string name="random">Random</string>
@@ -301,4 +301,13 @@
 
     <!-- Home -->
     <string name="scan_qr_sub">Connect with a code</string>
+
+    <!-- Encryption -->
+    <string name="encryption_off_sub">Off: plain HTTP, without encryption</string>
+    <string name="fingerprint">Fingerprint</string>
+    <string name="old_tls_warning">Android 4.x cannot encrypt transfers with current LocalSend versions. Turn off Encryption here and on the other device.</string>
+    <string name="turn_off_encryption">Turn off encryption</string>
+    <string name="tls_hint">Android %s. If this keeps failing, turn off Encryption on both devices.</string>
+    <string name="tls_hint_old">Android %s cannot encrypt transfers with current LocalSend versions: turn off Encryption in Settings on both devices.</string>
+    <string name="works_offline_http">Works without internet · not encrypted (HTTP)</string>
 </resources>

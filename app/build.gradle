@@ -9,8 +9,8 @@ android {
         applicationId "com.localsend.nativeclient"
         minSdkVersion 14
         targetSdkVersion 33
-        versionCode 3
-        versionName "2.1"
+        versionCode 4
+        versionName "2.2"
         // No native code; keep the build fast and small.
         vectorDrawables.useSupportLibrary = false
     }
@@ -25,8 +25,7 @@ android {
         debug {
             // Debug-signed APKs are fully installable and what CI ships as an artifact.
             signingConfig signingConfigs.debug
-            // R8 shrinks the bundled BouncyCastle TLS stack below the 64K-method single-dex
-            // limit (minSdk 14 has no native multidex). App code is kept as-is (see rules).
+            // R8 drops unused ZXing code; app code is kept as-is (see rules).
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -47,7 +46,6 @@ android {
 
     lintOptions {
         abortOnError false
-        // InvalidPackage: BouncyCastle references javax.naming etc. in code we never call.
         disable 'MissingTranslation', 'OldTargetApi', 'InvalidPackage'
         error 'NewApi'
         xmlReport true
@@ -55,12 +53,8 @@ android {
 }
 
 dependencies {
-    // The UI uses only the framework (Holo theme, no support library) so it runs on
-    // Android 4.0+. The single runtime dependency is BouncyCastle's pure-Java TLS stack,
-    // used on Android < 5 whose system TLS cannot talk to modern LocalSend peers.
-    // The jdk15to18 flavour avoids Java 8+ APIs that old Dalvik lacks.
-    implementation 'org.bouncycastle:bcprov-jdk15to18:1.80'
-    implementation 'org.bouncycastle:bctls-jdk15to18:1.80'
+    // The UI uses only the framework (no support library) so it runs on Android 4.0+.
+    // TLS is the system's own on every Android version.
     // QR code decoding for the scanner (camera frames via the framework Camera API).
     // 3.3.x is the last line that runs on old Android without Java 8 library desugaring.
     implementation 'com.google.zxing:core:3.3.0'
